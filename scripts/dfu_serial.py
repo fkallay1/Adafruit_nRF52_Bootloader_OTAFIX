@@ -30,6 +30,38 @@ import time
 NRFUTIL = os.environ.get("NRFUTIL", "adafruit-nrfutil")
 
 
+def ensure_port_free(port, timeout=20.0):
+    """Refuse to run until the COM port can actually be opened.
+
+    An aborted transfer can leave an orphaned nrfutil holding the port. Every later
+    attempt then fails with "Access is denied" -> nrfutil reports "Target is not in
+    DFU mode", which is indistinguishable from a bootloader fault and silently
+    invalidates test results. So kill strays and verify, instead of hoping.
+    """
+    import serial
+
+    if os.name == "nt":
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "
+             "'adafruit-nrfutil' } | ForEach-Object { Stop-Process -Id $_.ProcessId "
+             "-Force -ErrorAction SilentlyContinue }"],
+            capture_output=True)
+
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        try:
+            serial.Serial(port, 115200, timeout=1).close()
+            return True
+        except Exception as e:
+            last = e
+            time.sleep(1.0)
+    print(f"PORT NOT AVAILABLE: {port}: {last}", file=sys.stderr)
+    print("(stale DFU client, or the device is not enumerated)", file=sys.stderr)
+    return False
+
+
 def kill_tree(proc):
     """Kill nrfutil *and its children*.
 
@@ -113,6 +145,8 @@ def main():
     if not os.path.isfile(a.pkg):
         print(f"package not found: {a.pkg}", file=sys.stderr)
         return 2
+    if not ensure_port_free(a.port):
+        return 4   # harness problem, NOT a device/bootloader failure
     return run_dfu(a.port, a.pkg, a.baud, a.touch, a.abort_hashes, a.abort_after)
 
 

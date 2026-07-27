@@ -216,3 +216,40 @@ Suspects worth checking next, in order:
 - whether `hci_transport_rx_pkt_consume()` is reached for packets dropped because
   `data_queue_element_alloc()` failed.
 - `DATA_QUEUE_FULL()` wasting a slot via `(MAX_BUFFERS - 1)`.
+
+### Two more attempts, both rejected (do not retry these)
+
+**3. Reset the DFU state on a non-IDLE START.** Necessary but not sufficient - the
+transport is already dead, so the START never arrives. Reverted.
+
+**4. Stall timeout: reboot when an established transfer goes silent.** Superficially the
+obvious fix, and the pieces are already there - the only DFU timer is
+`APP_TIMER_MODE_SINGLE_SHOT` and its handler returns as soon as `tud_mounted()`, so
+nothing supervises a live transfer, and `dfu_startup_packet_received` (set by
+`process_dfu_packet` on every packet) is a ready-made activity flag. Implemented as a
+repeated tick that reboots after 3 silent ticks.
+
+**It made things worse and was reverted.** The reboot puts the device back through the
+recovery path, which gives USB only `DFU_USB_ENUM_TIMEOUT` (3 s) to re-enumerate. After
+a reset - especially several in a row - the host is not always that quick, so the
+device fell through to the BLE fallback and *left USB entirely*. Measured: after the
+stall reset the ProMicro was advertising `PROM_DFU` with no USB device at all. For the
+web-flash case that is strictly worse than needing one reset press, because the device
+disappears from `/devices` instead of waiting there.
+
+So a fix must **keep USB up**: re-initialise the DFU session *in place* rather than
+rebooting - reset `m_dfu_state` to IDLE, re-init the serial data queue
+(`data_queue_init()`) and the HCI RX pool so `free_window_count` recovers, all without
+dropping the USB connection. Doing that from a timer/interrupt context needs care
+(the pool and queue are touched from the SLIP/HCI callbacks), which is why it was not
+attempted at the end of a long session.
+
+### Harness hygiene (this invalidated real measurements)
+
+An aborted transfer can leave an orphaned `adafruit-nrfutil` holding the COM port, and
+then *everything* fails with "Target is not in DFU mode" - indistinguishable from a
+bootloader fault. This silently invalidated a whole round of conclusions, including
+making a working device look wedged while its PC register showed it happily running the
+application. `dfu_serial.py` now refuses to start until the port actually opens and
+exits with code **4** for that case, so harness failures can never be mistaken for
+device verdicts; `scripts/test_retry.sh` counts them separately.
