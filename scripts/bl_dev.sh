@@ -2,6 +2,12 @@
 # Device introspection / control helpers over J-Link (nrfjprog).
 # Everything the DFU-recovery test matrix needs to *observe* state instead of guess.
 #
+# WARNING: nrfjprog --memrd halts the CPU. Doing that while the bootloader has a
+# live USB DFU session kills the enumeration - the COM port vanishes and the device
+# then looks like it is in neither USB nor BLE mode, which is easy to misread as a
+# bootloader bug. Observe USB/BLE FIRST, read memory afterwards, or reset after
+# reading. Never interleave memory reads with a USB DFU transfer.
+#
 #   scripts/bl_dev.sh state        # settings page + GPREGRET + app vectors, decoded
 #   scripts/bl_dev.sh settings     # raw settings page dump
 #   scripts/bl_dev.sh gpregret     # raw GPREGRET / GPREGRET2

@@ -1,0 +1,125 @@
+# Bootloader DFU-recovery test rig
+
+Tooling for developing and verifying the serial/USB DFU auto-recovery behaviour on
+a **ProMicro nRF52840 + J-Link**, without guessing at LED blink rates.
+
+## Setup
+
+Everything is driven from Git Bash. `win_env.sh` builds a local shim dir
+(`.blenv/`, gitignored) because this machine has no `make`, no usable `python3`
+and no ARM toolchain on `PATH`.
+
+```sh
+. scripts/win_env.sh            # source it, don't execute
+```
+
+Requires: an ARM GCC toolchain, `nrfjprog` (nRF Command Line Tools), and Python
+with `pyserial` + `bleak` for the host-side test clients.
+
+## Build / flash
+
+```sh
+scripts/bl_build_flash.sh                     # build only (BOARD=promicro_nrf52840)
+scripts/bl_build_flash.sh --flash             # + flash bootloader (SD and app survive)
+scripts/bl_build_flash.sh --flash --with-sd --chiperase   # clean slate: BL+MBR+SD
+BOARD=xiao_nrf52840_ble scripts/bl_build_flash.sh --flash
+```
+
+The script derives the artifact name exactly the way the Makefile does rather than
+globbing `_build/`. This matters: `GIT_VERSION` gains a `-dirty` suffix as soon as
+the tree is modified, so the build dir accumulates differently-named hexes and a
+glob will happily flash a **stale** one - silently reflashing an old bootloader
+while you think you are testing your change. It also always passes `--verify`,
+since nrfjprog warns that programming can fail without reporting an error.
+
+## Observe
+
+```sh
+scripts/bl_dev.sh state                 # settings page + GPREGRET, decoded
+pwsh -File scripts/observe.ps1 -Ble     # USB CDC + UF2 volume + BLE advertisement
+python scripts/watch_usb.py --seconds 15   # catch a device that appears only briefly
+python scripts/ble_scan.py --timeout 8     # is the BLE DFU advert up?
+```
+
+How to read the USB view:
+
+| observation | meaning |
+|---|---|
+| CDC port **and** `PROMICRO` volume | bootloader in USB DFU (UF2+CDC) |
+| CDC port, **no** volume | serial-only DFU, or the application is running |
+| no CDC port, BLE advert | bootloader in BLE OTA mode |
+
+`bank_0`/`GPREGRET` from `bl_dev.sh state` disambiguate the middle row.
+
+## Drive a DFU
+
+```sh
+# serial, from a running app (1200-baud touch) or from an already-open DFU session
+python scripts/dfu_serial.py --port COM5 --pkg firmware.zip [--touch]
+
+# interrupt a flash to leave the app invalid (the failure this all exists for)
+python scripts/dfu_serial.py --port COM5 --pkg firmware.zip --touch --abort-hashes 250
+
+# BLE
+python scripts/ble_dfu_flash.py --name PROM_DFU --pkg firmware.zip   # full OTA
+python scripts/ble_dfu_start.py --name PROM_DFU --pkg firmware.zip   # start, then abandon
+```
+
+`scripts/invalidate_app.py` is a fast synthetic substitute for an aborted transfer
+(writes `bank_0 = BANK_INVALID_APP` directly); use a real abort for end-to-end runs.
+
+## Two traps that will waste your afternoon
+
+1. **`nrfjprog --memrd` halts the CPU.** Reading memory during a live USB DFU
+   session kills the enumeration, and the device then appears to be in *neither*
+   USB nor BLE mode. Observe USB/BLE first, read memory after, or reset in between.
+2. **Aborted transfers orphan the DFU client.** `adafruit-nrfutil` runs behind a
+   shim, so killing it can leave a python process holding the COM port. Every
+   later test then fails with "Access is denied" or "Target is not in DFU mode",
+   which looks exactly like a bootloader failure. `dfu_serial.py` now kills the
+   whole process tree; `pwsh -File scripts/free_port.ps1` cleans up strays.
+
+## Recovery
+
+A bad bootloader is always recoverable over SWD, and this was verified rather than
+assumed - `--recover` erases UICR too, so the restore must include it:
+
+```sh
+nrfjprog -f nrf52 --recover
+nrfjprog -f nrf52 --program _build/build-<board>/<name>_s140_6.1.1.hex \
+         --chiperase --verify --reset
+# the app is now gone -> the bootloader comes up in USB DFU; reflash it:
+python scripts/dfu_serial.py --port COM5 --pkg firmware.zip
+```
+
+Keep a known-good hex before flashing anything new. `.blenv/backup/` holds a full
+flash + UICR dump taken with `nrfjprog --readcode` / `--readuicr`.
+
+## Test matrix
+
+Results on ProMicro nRF52840, USB host attached unless stated:
+
+| # | case | expected | status |
+|---|---|---|---|
+| T0 | valid app, reset | boots app, no DFU | pass |
+| T1 | normal serial flash (1200-touch) | completes, app runs | pass |
+| T2 | abort mid-flash + reset | USB DFU, re-flashable with no double-tap | pass |
+| T3 | same with `GPREGRET=0` | still USB DFU | pass |
+| T4 | abort + **no VBUS** (battery) | BLE advert after the enum timeout | needs battery/J-Link-only power |
+| T5 | abort + **charger only** (VBUS, no data host) | USB up, no enumeration, falls back to BLE | needs a data-blocked cable or charger |
+| T6 | retry a dirty session without reset | unreliable (pre-existing); a reset always recovers | pass |
+| T7 | full BLE OTA | completes, must not regress | pass |
+| T8 | `GPREGRET` serial-only override | CDC only, no UF2 drive - override wins | pass |
+| T9 | bad BL recovery | `--recover` + reflash restores | pass |
+| T10 | XIAO over the ESP web-flash bridge | end-to-end recovery | not run here |
+
+Transport-resume behaviour (second commit):
+
+| case | expected | status |
+|---|---|---|
+| interrupted serial DFU | `GPREGRET=0x57`, resumes USB DFU | pass |
+| interrupted BLE OTA | `GPREGRET=0xA8`, resumes **BLE even with USB attached** | pass |
+| repeated resets while advertising | stays on BLE | pass |
+| successful update | hint cleared, app boots | pass |
+| valid app + BLE OTA request | *not* sticky, reset boots the app | pass |
+| power loss | `GPREGRET` cleared by POR -> try USB, fall back to BLE | by construction |
