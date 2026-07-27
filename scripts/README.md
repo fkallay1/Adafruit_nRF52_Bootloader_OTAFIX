@@ -105,13 +105,21 @@ Results on ProMicro nRF52840, USB host attached unless stated:
 | T1 | normal serial flash (1200-touch) | completes, app runs | pass |
 | T2 | abort mid-flash + reset | USB DFU, re-flashable with no double-tap | pass |
 | T3 | same with `GPREGRET=0` | still USB DFU | pass |
-| T4 | abort + **no VBUS** (battery) | BLE advert after the enum timeout | needs battery/J-Link-only power |
-| T5 | abort + **charger only** (VBUS, no data host) | USB up, no enumeration, falls back to BLE | needs a data-blocked cable or charger |
+| T4 | abort + **no VBUS** (battery) | BLE advert after the enum timeout | not run - same code path as T5 |
+| T5 | abort + **charger only** (VBUS, no data host) | USB up, no enumeration, falls back to BLE | pass (charge-only cable) |
 | T6 | retry a dirty session without reset | unreliable (pre-existing); a reset always recovers | pass |
 | T7 | full BLE OTA | completes, must not regress | pass |
 | T8 | `GPREGRET` serial-only override | CDC only, no UF2 drive - override wins | pass |
 | T9 | bad BL recovery | `--recover` + reflash restores | pass |
-| T10 | XIAO over the ESP web-flash bridge | end-to-end recovery | not run here |
+| T10 | XIAO over the ESP web-flash bridge | end-to-end recovery | blocked, see below |
+
+T10 needs the fixed bootloader on the XIAO first, and **the ESP bridge cannot deliver
+it**: the bridge flashes *application* packages only (its flasher reads
+`manifest["application"]` and sends an app-mode DFU START), while a bootloader update
+is a `softdevice_bootloader` package (`sd_bl.bin`, SD+BL update mode). Flash the BL
+with the XIAO plugged into the PC - double-tap and drop `update-xiao_..._nosd.uf2` on
+the `XIAO-BOOT` drive, or `adafruit-nrfutil dfu serial --package
+xiao_..._s140_7.3.0.zip` - then move it back to the ESP for the bridge scenarios.
 
 Transport-resume behaviour (second commit):
 
