@@ -107,9 +107,9 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
  * since it is already in application. In all other case of OTA SD must be initialized
  */
 #define DFU_MAGIC_OTA_APPJUM            BOOTLOADER_DFU_START  // 0xB1
-#define DFU_MAGIC_OTA_RESET             0xA8
-#define DFU_MAGIC_SERIAL_ONLY_RESET     0x4e
-#define DFU_MAGIC_UF2_RESET             0x57
+#define DFU_MAGIC_OTA_RESET             BOOTLOADER_DFU_OTA_RESET_MAGIC     // 0xA8
+#define DFU_MAGIC_SERIAL_ONLY_RESET     BOOTLOADER_DFU_SERIAL_RESET_MAGIC  // 0x4e
+#define DFU_MAGIC_UF2_RESET             BOOTLOADER_DFU_UF2_RESET_MAGIC     // 0x57
 #define DFU_MAGIC_SKIP                  0x6d
 
 // How long we wait for a USB host to enumerate us before giving up on USB DFU
@@ -215,6 +215,18 @@ int main(void) {
 
     // clear in case we kept DFU_DBL_RESET_APP there
     (*dbl_reset_mem) = 0;
+
+    /* Drop any leftover DFU transport hint (see dfu_transport_hint_set() in
+     * bootloader.c) so a finished update boots the app on every subsequent reset
+     * rather than dropping back into DFU. Any magic the application asked for was
+     * already consumed and zeroed at the top of check_dfu_mode(), so a hint value
+     * still sitting here can only be ours. The SoftDevice is disabled above, so
+     * write GPREGRET directly. */
+    if (NRF_POWER->GPREGRET == DFU_MAGIC_OTA_RESET ||
+        NRF_POWER->GPREGRET == DFU_MAGIC_UF2_RESET ||
+        NRF_POWER->GPREGRET == DFU_MAGIC_SERIAL_ONLY_RESET) {
+      NRF_POWER->GPREGRET = 0;
+    }
 
     // start application
     bootloader_app_start();
@@ -347,6 +359,15 @@ static void check_dfu_mode(void) {
         screen_draw_ble();
       #endif
       led_state(STATE_BLE_DISCONNECTED);
+
+      /* Re-arm the transport hint. The magic that got us here was consumed above,
+       * so without this a second reset while advertising would fall back to
+       * probing USB first and silently move the device off BLE. There is no valid
+       * application to be trapped out of, and it is dropped again by a successful
+       * update or a power-on reset. Written before the SoftDevice is enabled, so a
+       * direct register write is fine. */
+      if (!valid_app) NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET;
+
       if (!_sd_inited) mbr_init_sd();
       _sd_inited = true;
       ble_stack_init();
