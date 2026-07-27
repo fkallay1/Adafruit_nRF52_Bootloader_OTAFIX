@@ -39,7 +39,7 @@ while [ "$i" -le "$CYCLES" ]; do
   fi
   grep -oE "killed mid-flight after [0-9]+ marks" /tmp/abort.log | head -1 | sed 's/^/  /'
 
-  sleep 15   # let the stall timeout fire (DFU_STALL_TICKS x timer interval)
+  sleep 5    # retry while the previous session is still dirty
   python3 scripts/dfu_serial.py --port "$PORT" --pkg "$PKG" >/tmp/retry.log 2>&1
   rc=$?
   if [ "$rc" = 4 ]; then

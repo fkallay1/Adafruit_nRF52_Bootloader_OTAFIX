@@ -253,3 +253,38 @@ making a working device look wedged while its PC register showed it happily runn
 application. `dfu_serial.py` now refuses to start until the port actually opens and
 exits with code **4** for that case, so harness failures can never be mistaken for
 device verdicts; `scripts/test_retry.sh` counts them separately.
+
+### The premise was wrong: measured baseline is 5/5
+
+Everything above assumed "retry after an aborted flash is broken on the bootloader
+side". A controlled measurement says otherwise. Five cycles of abort-then-retry with
+**no reset**, entering DFU deterministically over SWD (`GPREGRET=0x4E` + reset, so the
+result never depends on a 1200-baud touch finding a running app) and with the port
+hygiene guard in place:
+
+| bootloader | retry without reset |
+|---|---|
+| unmodified (the two recovery commits only) | **OK=5 FAILED=0** |
+| plus the `dfu_start_pkt_handle` re-init | OK=3 FAILED=2 |
+
+So on the ProMicro over direct USB the retry already works every time, and the extra
+"fix" was no improvement - it was discarded rather than committed. The earlier
+"retry is a coin flip" impression came from a harness that was quietly failing:
+orphaned `adafruit-nrfutil` processes holding the COM port, and `--touch` cycles run
+against a device whose application had already been erased.
+
+**What is actually still unexplained is the ESP bridge path**, where a retry did fail
+repeatedly (`DFU write failed`, then `bootloader did not appear (timeout)`). That
+differs from the direct-USB case in how the transfer dies - the web client closes a
+WebSocket and the ESP then closes the CDC, rather than a host process being killed -
+and in the ESP's own probe/re-enumeration logic (`web_flash.cpp`, `run_dfu(probe=true)`
+then `enter_dfu` + `wait_for_reenum`). That is where the investigation should continue,
+on the bridge, instead of patching the bootloader against a defect that direct-USB
+measurements do not show.
+
+Also worth knowing for any future attempt: the serial path erases the whole
+application region up front, ~90 ms per page, so a 460 KB image means **~10 s with no
+DFU packets** at the start of every flash (the ESP budgets exactly that:
+`erase_ms = (image_size/4096 + 1) * 90`). Any inactivity-based supervision has to sit
+well above that, which is what made the 4-second stall timeout reboot the chip during
+normal flashes.
