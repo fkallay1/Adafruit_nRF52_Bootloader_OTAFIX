@@ -170,3 +170,49 @@ no `tud_cdc_line_coding_cb` - and `esp_restart()` does not drop VBUS). On the
 ProMicro the same wedge is T6; it stayed a footnote there only because a J-Link
 reset was always one command away. It is also intermittent - an immediate retry
 sometimes succeeds (T6b), a later one does not (T6c).
+
+## Investigating the DFU transport wedge (unfinished)
+
+Root cause of "a retry after an aborted flash is a coin flip". Measured on a wedged
+ProMicro over SWD with `scripts/peek.sh` / `scripts/poke.sh`, which read and write RAM
+through J-Link Commander - `nrfjprog --memrd` hangs outright while the bootloader has
+a live USB DFU session.
+
+Two hypotheses were tested and **disproved**, both by controlled single-variable pokes
+into an otherwise healthy session:
+
+1. *Stale HCI sequence number.* `m_packet_expected_seq_number` is only initialised in
+   `hci_transport_open()` (once per boot) and does sit mid-stream after an abort
+   (measured 4 where a fresh session starts at 1). But forcing it to 4 in a healthy
+   session still flashed fine, because `hci_transport.c` answers a mismatch with
+   `ack_transmit()` carrying its expected number, so the host resyncs. By design.
+2. *DFU data queue exhaustion alone.* Right after one abort `m_data_queue.count` was 0.
+
+What the wedged device actually shows:
+
+| symbol | value | meaning |
+|---|---|---|
+| `m_rx_buffer_queue.free_window_count` | 0 | HCI RX pool exhausted, `hci_mem_pool_rx_produce` returns `NO_MEM` |
+| `m_rx_buffer_queue.free_available_count` | 16 | buffers allocated and never freed |
+| `m_data_queue.count` | 3 | `DATA_QUEUE_FULL()` is `(MAX_BUFFERS-1)==count`, so the DFU queue is FULL |
+| `m_dfu_state` | 5 | `DFU_STATE_RX_DATA_PKT` |
+
+So the DFU data queue fills and stops draining, the HCI RX pool is therefore never
+freed, and `hci_transport.c:286` falls back to registering the small `m_rx_ack_buffer`
+- after which every real packet overflows and is discarded with no ACK. The transport
+is dead *below* the DFU layer, which is why the host reports "Target is not in DFU
+mode" / "DFU write failed" on its very first packet.
+
+A second, separate defect found while reading that path: returning
+`NRF_ERROR_INVALID_STATE` from `dfu_start_pkt_handle()` on a non-IDLE START is
+actively harmful, because `dfu_transport_serial.c` `APP_ERROR_CHECK`s it and so
+*reboots the chip in the middle of the new host's handshake*. Resetting the state
+instead was tried and is **not sufficient on its own** (the START never arrives), so it
+was reverted rather than shipped unverified.
+
+Suspects worth checking next, in order:
+- `process_dfu_packet()` returns early on `STOP_DATA_PACKET` **without** freeing that
+  queue element, so every completed transfer may leak one of the 4 slots.
+- whether `hci_transport_rx_pkt_consume()` is reached for packets dropped because
+  `data_queue_element_alloc()` failed.
+- `DATA_QUEUE_FULL()` wasting a slot via `(MAX_BUFFERS - 1)`.
