@@ -112,6 +112,10 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
 #define DFU_MAGIC_UF2_RESET             0x57
 #define DFU_MAGIC_SKIP                  0x6d
 
+// How long we wait for a USB host to enumerate us before giving up on USB DFU
+// and falling back to BLE OTA (see usb_recovery in check_dfu_mode()).
+#define DFU_USB_ENUM_TIMEOUT            3000
+
 #define DFU_DBL_RESET_MAGIC             0x5A1AD5      // SALADS
 #define DFU_DBL_RESET_APP               0x4ee5677e
 #define DFU_DBL_RESET_DELAY             500
@@ -216,7 +220,12 @@ int main(void) {
     bootloader_app_start();
   }
 
-  NRF_POWER->GPREGRET = 0xA8; // No application was loaded, reset the system with the OTA DFU update
+  // No valid application to jump to. Reboot into BLE OTA DFU so the device is
+  // always recoverable over *some* transport. This is also the BLE fallback for
+  // usb_recovery: USB DFU was tried first but no host enumerated us in time. The
+  // magic is consumed at the top of check_dfu_mode(), ahead of the usb_recovery
+  // decision, so the reboot lands on BLE even with USB power still applied.
+  NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET;
   NVIC_SystemReset();
 }
 
@@ -286,6 +295,46 @@ static void check_dfu_mode(void) {
     (*dbl_reset_mem) = 0;
   }
 
+  /*------------- Auto-recovery when there is no valid application -------------*/
+  /* A failed serial/USB DFU leaves bank_0 = BANK_INVALID_APP (bootloader.c,
+   * DFU_BANK_0_ERASED). This used to fall straight through to BLE: ble_stack_init()
+   * ran, usb_init() never did, so the device vanished from USB entirely and only a
+   * physical double-tap could bring it back. BLE OTA recovered automatically;
+   * serial/USB DFU did not.
+   *
+   * Explicit requests still win outright - GPREGRET magics (OTA / serial-only /
+   * UF2), double reset, and the DFU+FRESET button combo are all handled above and
+   * are excluded here. When nothing but the missing app forces DFU, come up on USB
+   * DFU and let USB *enumeration* decide:
+   *
+   *   host enumerates us within DFU_USB_ENUM_TIMEOUT -> stay in USB DFU, so the
+   *       device is immediately re-flashable over serial/UF2 with no double-tap.
+   *   nobody answers (battery, or a dumb charger that pulls VBUS high with no data
+   *       host) -> bootloader_dfu_start() returns on timeout and main() reboots
+   *       into BLE OTA via DFU_MAGIC_OTA_RESET.
+   *
+   * Enumeration is re-evaluated on every boot, including a cold one, so recovery
+   * survives power loss - unlike GPREGRET, which a power-on/brownout reset clears.
+   *
+   * Note on VBUS: gating this on NRF_POWER->USBREGSTATUS.VBUSDETECT first (to skip
+   * the wait when running on battery) does NOT work here - measured on a ProMicro
+   * nRF52840, VBUSDETECT still reads 0 this early in boot and only asserts some
+   * tens of ms later, so an early read reports "battery" even with a host attached
+   * and would send us to BLE - exactly the bug being fixed. Enumeration already
+   * subsumes VBUS (no VBUS and charger-only both simply fail to enumerate); the
+   * only cost of dropping the pre-gate is waiting DFU_USB_ENUM_TIMEOUT before
+   * falling back to BLE on battery. usb_init() copes with VBUS arriving late by
+   * design: it registers a POWER USBDETECTED handler as well as sampling the
+   * status register.
+   */
+  bool usb_recovery = false;
+
+#ifdef NRF_USBD
+  // Parts without a USB peripheral (eg. nRF52832) keep the old BLE-only behaviour.
+  if (!valid_app && !dfu_start && !_ota_dfu && !serial_only_dfu && !uf2_dfu && !double_reset) {
+    usb_recovery = true; // try USB DFU first, BLE on enumeration timeout
+  } else
+#endif
   if ((dfu_start || !valid_app) && !serial_only_dfu && !uf2_dfu && !double_reset) {
     _ota_dfu = true; // set default to OTA only when no explicit UF2/serial/dbl-reset
   }
@@ -307,9 +356,12 @@ static void check_dfu_mode(void) {
     }
 
     // Initiate an update of the firmware.
-    if (APP_ASKS_FOR_SINGLE_TAP_RESET() || uf2_dfu || serial_only_dfu) {
-      // If USB is not enumerated in 3s (eg. because we're running on battery), we restart into app.
-      bootloader_dfu_start(_ota_dfu, 3000, true);
+    if (APP_ASKS_FOR_SINGLE_TAP_RESET() || uf2_dfu || serial_only_dfu || usb_recovery) {
+      // If USB is not enumerated within the timeout (eg. we are running on battery,
+      // or VBUS comes from a charger with no data host), this returns and we either
+      // restart into the app (valid app) or reboot into BLE OTA (usb_recovery:
+      // main() sets DFU_MAGIC_OTA_RESET and resets when the app is invalid).
+      bootloader_dfu_start(_ota_dfu, DFU_USB_ENUM_TIMEOUT, true);
     } else {
       // No timeout if bootloader requires user action (double-reset).
       bootloader_dfu_start(_ota_dfu, 0, false);

@@ -57,6 +57,9 @@ dkms.conf
 segger/Output
 _build/
 bin/
+
+# local Windows build shims created by scripts/win_env.sh (make.exe, intelhex, ...)
+.blenv/
 *.emSession
 *.jlink
 .idea/

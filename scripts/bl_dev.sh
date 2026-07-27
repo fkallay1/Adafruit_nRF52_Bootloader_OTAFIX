@@ -1,0 +1,75 @@
+#!/bin/sh
+# Device introspection / control helpers over J-Link (nrfjprog).
+# Everything the DFU-recovery test matrix needs to *observe* state instead of guess.
+#
+#   scripts/bl_dev.sh state        # settings page + GPREGRET + app vectors, decoded
+#   scripts/bl_dev.sh settings     # raw settings page dump
+#   scripts/bl_dev.sh gpregret     # raw GPREGRET / GPREGRET2
+#   scripts/bl_dev.sh setmagic 4e  # write GPREGRET (4e=serial-only, 57=uf2, a8=ota, 6d=skip)
+#   scripts/bl_dev.sh reset        # soft reset (GPREGRET retained)
+#   scripts/bl_dev.sh pinreset     # pin reset (GPREGRET retained, RESETREAS=RESETPIN)
+#   scripts/bl_dev.sh dfu-serial   # setmagic 4e + reset  -> come up in serial DFU
+#   scripts/bl_dev.sh invalidate   # force bank_0 = INVALID_APP (simulates aborted flash)
+#   scripts/bl_dev.sh recover      # nrfjprog --recover + reflash known-good BL+SD
+#   scripts/bl_dev.sh ports        # list nRF-looking COM ports
+set -e
+
+REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$REPO_ROOT"
+. "$REPO_ROOT/scripts/win_env.sh"
+
+SETTINGS_ADDR=0x000FF000
+GPREGRET_ADDR=0x4000051C
+APP_ADDR=0x00026000
+
+cmd=${1:-state}; shift 2>/dev/null || true
+
+case "$cmd" in
+  settings)
+    nrfjprog -f nrf52 --memrd $SETTINGS_ADDR --n 32
+    ;;
+  gpregret)
+    nrfjprog -f nrf52 --memrd $GPREGRET_ADDR --n 8
+    ;;
+  state)
+    echo "--- bootloader settings ($SETTINGS_ADDR) ---"
+    nrfjprog -f nrf52 --memrd $SETTINGS_ADDR --n 16
+    echo "--- GPREGRET / GPREGRET2 ($GPREGRET_ADDR) ---"
+    nrfjprog -f nrf52 --memrd $GPREGRET_ADDR --n 8
+    echo "--- app vector table ($APP_ADDR) ---"
+    nrfjprog -f nrf52 --memrd $APP_ADDR --n 8
+    echo "--- decoded ---"
+    python3 scripts/decode_state.py
+    ;;
+  setmagic)
+    val=${1:?usage: setmagic <hex byte>}
+    nrfjprog -f nrf52 --memwr $GPREGRET_ADDR --val "0x$val"
+    echo "GPREGRET = 0x$val"
+    ;;
+  reset)
+    nrfjprog -f nrf52 --reset
+    ;;
+  pinreset)
+    nrfjprog -f nrf52 --pinreset
+    ;;
+  dfu-serial)
+    nrfjprog -f nrf52 --memwr $GPREGRET_ADDR --val 0x4E
+    nrfjprog -f nrf52 --reset
+    echo "requested serial-only DFU (GPREGRET=0x4E) + reset"
+    ;;
+  invalidate)
+    # bank_0 (uint16 @ +0) = 0x00FF (BANK_INVALID_APP), keep bank_1 nibble/size as-is.
+    # Page must be erased before write (flash), so rewrite word0 only via full page ops.
+    python3 scripts/invalidate_app.py
+    ;;
+  recover)
+    nrfjprog -f nrf52 --recover
+    nrfjprog -f nrf52 --program .blenv/backup/knowngood_bl_s140.hex --chiperase --reset
+    echo "recovered: known-good BL + SoftDevice flashed (app is gone -> expect DFU mode)"
+    ;;
+  ports)
+    powershell.exe -NoProfile -Command "Get-CimInstance Win32_SerialPort | Where-Object { \$_.PNPDeviceID -like '*VID_239A*' } | Select-Object DeviceID,Description,PNPDeviceID | Format-List"
+    ;;
+  *)
+    sed -n '2,20p' "$0"; exit 2 ;;
+esac
