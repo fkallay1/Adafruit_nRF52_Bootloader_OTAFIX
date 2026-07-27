@@ -288,3 +288,38 @@ DFU packets** at the start of every flash (the ESP budgets exactly that:
 `erase_ms = (image_size/4096 + 1) * 90`). Any inactivity-based supervision has to sit
 well above that, which is what made the 4-second stall timeout reboot the chip during
 normal flashes.
+
+### Why BLE never gets stuck, and what that says about the ESP bridge
+
+BLE DFU has a host-initiated reset opcode that serial does not
+(`dfu_transport_ble.c`, `BLE_DFU_SYS_RESET` = op 6):
+
+```c
+case BLE_DFU_SYS_RESET:
+    err_code = dfu_transport_ble_close();
+    APP_ERROR_CHECK(err_code);
+    dfu_reset();            // reboots the device
+    break;
+```
+
+Nordic's phone DFU libraries (nRF Connect and friends) send it on abort/cleanup, and
+the BLE transport also self-resets when activation fails (`dfu_image_activate()` ->
+`dfu_reset()`). So a BLE OTA that dies halfway is recovered *by the host telling the
+device to reboot* - which is why flashing from a phone never ends up wedged, however
+often the transfer breaks.
+
+The legacy serial protocol has no equivalent: only `STOP_DATA_PACKET` (end of image),
+and `adafruit-nrfutil` never sends an abort. On serial the reset therefore happens
+**by accident**: the retry's START is rejected, `dfu_transport_serial.c` APP_ERROR_CHECKs
+it, the fault handler reboots the chip, and adafruit-nrfutil survives that and succeeds
+on its own retry. That is why the direct-USB baseline measures 5/5 despite the state
+machine never being cleaned up deliberately.
+
+The ESP bridge takes the same reboot but does not survive it: `web_flash.cpp` treats the
+write failure as fatal and then calls `wait_for_reenum()`, which waits for a **new**
+busid - while the rebooted device comes back on the same one. Hence "DFU write failed"
+followed by "bootloader did not appear (timeout)".
+
+So the remaining failure is host-side, in the bridge, not in the bootloader: after a
+failed probe or write it should re-probe the *same* busid rather than only waiting for a
+new device to appear.
