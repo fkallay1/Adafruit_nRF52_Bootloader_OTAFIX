@@ -111,7 +111,7 @@ Results on ProMicro nRF52840, USB host attached unless stated:
 | T7 | full BLE OTA | completes, must not regress | pass |
 | T8 | `GPREGRET` serial-only override | CDC only, no UF2 drive - override wins | pass |
 | T9 | bad BL recovery | `--recover` + reflash restores | pass |
-| T10 | XIAO over the ESP web-flash bridge | end-to-end recovery | blocked, see below |
+| T10 | XIAO over the ESP web-flash bridge | end-to-end recovery | partial - see below |
 
 T10 needs the fixed bootloader on the XIAO first, and **the ESP bridge cannot deliver
 it**: the bridge flashes *application* packages only (its flasher reads
@@ -131,3 +131,42 @@ Transport-resume behaviour (second commit):
 | successful update | hint cleared, app boots | pass |
 | valid app + BLE OTA request | *not* sticky, reset boots the app | pass |
 | power loss | `GPREGRET` cleared by POR -> try USB, fall back to BLE | by construction |
+
+### T10 on a XIAO nRF52840 Sense over the ESP bridge
+
+Bootloader delivered as `.uf2` (double-tap + drop on `XIAO-SENSE`), which kept both
+the app and the SoftDevice. `INFO_UF2.TXT` confirmed the build.
+
+| step | result |
+|---|---|
+| normal flash through the bridge | **pass** (36 s, `done`) |
+| interrupt mid-flash | device **stays on USB**, listed at `/devices` as `2886:0045` - it does *not* disappear to BLE |
+| retry **without** a reset | **fails** - `DFU write failed` / `bootloader did not appear` |
+| after a single reset | comes back as `CDC,MSC` (UF2+CDC = the recovery path), flashes clean, app restored |
+
+So the fix does what it claims over the bridge - recovery lands on USB instead of BLE
+and needs no double-tap - but **one reset is still required** when the abort wedges
+the DFU transport.
+
+**Separate pre-existing bug this exposed.** `dfu_transport_serial.c:219` is written to
+self-heal a dirty session:
+
+```c
+case START_PACKET:
+    retval = dfu_start_pkt_handle(packet);
+    APP_ERROR_CHECK(retval);      // INVALID_STATE -> fault handler -> NVIC_SystemReset()
+```
+
+A rejected START should reset the chip and recover. It does not: after the host
+disconnects mid-transfer the serial transport stops ACKing anything at all, so no
+START is ever processed and the self-healing reset never fires. Most likely the
+`data_queue`/HCI buffers are left exhausted and packets are dropped in
+`rpc_transport_event_handler` before reaching the DFU state machine.
+
+This is independent of the recovery fix and predates it (it is the doc's optional
+"§5 stretch"), but it is the real blocker for hands-free web-flash recovery: the
+bridge has no way to reset the target (the bootloader ignores the 1200-baud touch -
+no `tud_cdc_line_coding_cb` - and `esp_restart()` does not drop VBUS). On the
+ProMicro the same wedge is T6; it stayed a footnote there only because a J-Link
+reset was always one command away. It is also intermittent - an immediate retry
+sometimes succeeds (T6b), a later one does not (T6c).
