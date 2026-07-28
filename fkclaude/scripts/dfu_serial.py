@@ -89,6 +89,7 @@ def run_dfu(port, pkg, baud, touch, abort_hashes, abort_after):
     started = time.time()
     aborted = False
     hashes = 0
+    seen = bytearray()
 
     try:
         while True:
@@ -97,6 +98,7 @@ def run_dfu(port, pkg, baud, touch, abort_hashes, abort_after):
                 break
             if chunk == b"#":
                 hashes += 1
+            seen += chunk
             sys.stdout.write(chunk.decode("utf-8", "replace"))
             sys.stdout.flush()
 
@@ -124,6 +126,16 @@ def run_dfu(port, pkg, baud, touch, abort_hashes, abort_after):
         print(f">>> transfer killed mid-flight after {hashes} marks "
               f"(device left with an incomplete image)")
         return 10
+
+    # adafruit-nrfutil exits 0 even when it gave up: it catches the exception, prints
+    # "Failed to upgrade target" plus a list of possible causes, and returns success. Passing
+    # that on turns a failed transfer into a silent pass, so judge the output instead.
+    out = bytes(seen)
+    if b"Failed to upgrade target" in out or b"Device programmed" not in out:
+        print(f">>> FAILED, {hashes} progress marks total "
+              f"(adafruit-nrfutil exited {proc.returncode} regardless)")
+        return 1
+
     print(f">>> completed, {hashes} progress marks total")
     return proc.returncode
 

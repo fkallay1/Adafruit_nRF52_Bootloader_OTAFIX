@@ -70,22 +70,52 @@ The board could only be recovered by physically pressing reset. This is the situ
 timeout resolves on its own in 15 s, and it is worth remembering as the concrete cost of not having
 it: a device that is unreachable by any means the host has.
 
-## Cross-board conclusions, stated honestly
+## PR 1's resume claim, from the one reset that was needed
 
-Confirmed on the XIAO: the **pre-fix** behaviours (waits forever, silent false success, resulting
-deadlock) reproduce on a second board and a different SoftDevice, and the supporting paths - serial
-DFU, 1200-touch, BLE OTA, bootloader self-update - all work.
+Pressing reset once, with the application invalid and the transport hint at `0x57`, brought the
+board up as `PID_0045` + `MI_02` + volume `XIAO-SENSE` - **UF2 mode on USB, not BLE**, with
+`INFO_UF2.TXT` reporting `0.9.2-OTAFIX2.2-BP1.3-1-g7f4d408`, the PR 1 branch tip. So the hint
+survives a reset on a second board and a different SoftDevice, and an interrupted serial/USB DFU
+resumes on USB.
 
-**Not** confirmed on the XIAO: that the fixes behave there as they do on the ProMicro. Testing that
-needs the all-four bootloader installed, which needs one physical reset to get out of the deadlock
-above. The fixes are verified on the ProMicro, per branch and in combination, with device-level
-verdicts - see `fkclaude/docs/2026-07-28-pr-hardware-matrix.log`.
+## A much better way to replace the bootloader
+
+Once in UF2 mode, copy `update-<board>_bootloader-*_nosd.uf2` onto the drive. Measured against the
+SD+BL route used above:
+
+| | SD+BL over serial DFU | `.uf2` copied to the drive |
+|---|---|---|
+| duration | ~20 s, plus ~100 s of BLE OTA to put the application back | **2.1 s** |
+| rewrites the SoftDevice | yes, 152 KB of it | no |
+| destroys the application | yes - it stages through the application region | **no** |
+| where it lands | BLE OTA (USB does not enumerate inside the 10 s window) | stays in UF2 mode |
+
+The SD+BL route is what produced both the wiped application and the deadlock described above. Use
+the `.uf2` route whenever mass storage is available; keep SD+BL only for reaching a board that is
+in serial-only DFU and cannot be got into UF2 mode.
+
+## The four behaviours, on the merged bootloader
+
+`INFO_UF2.TXT`: `0.9.2-OTAFIX2.2-BP1.3-7-g453da12` (all four branches merged), installed by copying
+the `.uf2`. Run with `fkclaude/scripts/xiao_pr_tests.sh`:
+
+| claim | result |
+|---|---|
+| application flashes and boots | `PID_0045` → `PID_8044` |
+| **PR 4** reboot command → UF2 mode | `PID_0045` + mass storage |
+| **PR 4** reboot command `mode=app` | application booted |
+| **PR 2** abandoned transfer self-resets | **15.5 s** after the abort (abort at 19 s, USB down at 34.48 s) |
+| **PR 1** recovery on the boot that follows | USB DFU **with mass storage**, not BLE |
+| **PR 3** retry after the abort | image written, application booted |
+
+One interaction is worth knowing, and it cost a false failure first: **with PR 2 installed, a host
+has about 15 s to retry before the device resets itself.** The first attempt at the retry test slept
+3 s and made two PnP queries at ~1 s each, missed the window, and reported the retry as broken when
+what actually happened was PR 2 doing its job. The test now retries immediately and accepts either
+outcome - a prompt retry landing, or the stall reset arriving first and the retry then succeeding
+against the recovered bootloader.
 
 ## State the board was left in
 
-Bootloader **PR 1 alone**, application **invalid** (destroyed by the aborted transfer), sitting in
-serial-only DFU on `COM14` / `PID_0045`, refusing new sessions. To continue: press reset once. With
-`bank_0` invalid and the transport hint at `0x57`, it should come back in UF2 mode (CDC + MSC +
-`XIAO-SENSE`) - which is also PR 1's resume claim, still untested here. Then run
-`xiao_bl_case.sh all` to install the four-way merge, after which PR 2's self-reset and PR 4's reboot
-command make the rest of the matrix automatable without touching the board.
+Bootloader **all four merged** (`-7-g453da12`), application flashed and running (`PID_8044`,
+`COM15`). Nothing pending.

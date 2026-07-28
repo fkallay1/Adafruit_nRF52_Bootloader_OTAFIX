@@ -115,7 +115,14 @@ python fkclaude/scripts/ble_dfu_start.py --name PROM_DFU --pkg firmware.zip   # 
 `--abort-hashes` is the byte-proportional knob; a full ProMicro app flash is ~860 marks / ~28 s.
 
 Exit codes from `dfu_serial.py`: `0` completed, `10` aborted as requested, **`4` the COM port
-was unavailable** - a harness problem, never a device verdict.
+was unavailable** - a harness problem, never a device verdict - and `1` the transfer failed.
+
+That last one exists because **adafruit-nrfutil exits 0 even when it gives up**: it catches the
+exception, prints `Failed to upgrade target` and a list of possible causes, and returns success.
+Forwarding that turns a failed transfer into a silent pass, so the wrapper judges the output
+(`Device programmed` present, `Failed to upgrade target` absent) rather than the exit status. Even
+so, a completed transfer is still not proof that anything was *written* - only the device can say
+that, via `bank_0` over SWD or, with no debugger, by whether the application boots.
 
 ### Inspect / experiment over SWD
 
