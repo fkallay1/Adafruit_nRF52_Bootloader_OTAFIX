@@ -8,21 +8,21 @@
 # bootloader bug. Observe USB/BLE FIRST, read memory afterwards, or reset after
 # reading. Never interleave memory reads with a USB DFU transfer.
 #
-#   scripts/bl_dev.sh state        # settings page + GPREGRET + app vectors, decoded
-#   scripts/bl_dev.sh settings     # raw settings page dump
-#   scripts/bl_dev.sh gpregret     # raw GPREGRET / GPREGRET2
-#   scripts/bl_dev.sh setmagic 4e  # write GPREGRET (4e=serial-only, 57=uf2, a8=ota, 6d=skip)
-#   scripts/bl_dev.sh reset        # soft reset (GPREGRET retained)
-#   scripts/bl_dev.sh pinreset     # pin reset (GPREGRET retained, RESETREAS=RESETPIN)
-#   scripts/bl_dev.sh dfu-serial   # setmagic 4e + reset  -> come up in serial DFU
-#   scripts/bl_dev.sh invalidate   # force bank_0 = INVALID_APP (simulates aborted flash)
-#   scripts/bl_dev.sh recover      # nrfjprog --recover + reflash known-good BL+SD
-#   scripts/bl_dev.sh ports        # list nRF-looking COM ports
+#   fkclaude/scripts/bl_dev.sh state        # settings page + GPREGRET + app vectors, decoded
+#   fkclaude/scripts/bl_dev.sh settings     # raw settings page dump
+#   fkclaude/scripts/bl_dev.sh gpregret     # raw GPREGRET / GPREGRET2
+#   fkclaude/scripts/bl_dev.sh setmagic 4e  # write GPREGRET (4e=serial-only, 57=uf2, a8=ota, 6d=skip)
+#   fkclaude/scripts/bl_dev.sh reset        # soft reset (GPREGRET retained)
+#   fkclaude/scripts/bl_dev.sh pinreset     # pin reset (GPREGRET retained, RESETREAS=RESETPIN)
+#   fkclaude/scripts/bl_dev.sh dfu-serial   # setmagic 4e + reset  -> come up in serial DFU
+#   fkclaude/scripts/bl_dev.sh invalidate   # force bank_0 = INVALID_APP (simulates aborted flash)
+#   fkclaude/scripts/bl_dev.sh recover      # nrfjprog --recover + reflash known-good BL+SD
+#   fkclaude/scripts/bl_dev.sh ports        # list nRF-looking COM ports
 set -e
 
-REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$REPO_ROOT"
-. "$REPO_ROOT/scripts/win_env.sh"
+. "$REPO_ROOT/fkclaude/scripts/win_env.sh"
 
 SETTINGS_ADDR=0x000FF000
 GPREGRET_ADDR=0x4000051C
@@ -45,7 +45,7 @@ case "$cmd" in
     echo "--- app vector table ($APP_ADDR) ---"
     nrfjprog -f nrf52 --memrd $APP_ADDR --n 8
     echo "--- decoded ---"
-    python3 scripts/decode_state.py
+    python3 fkclaude/scripts/decode_state.py
     ;;
   setmagic)
     val=${1:?usage: setmagic <hex byte>}
@@ -66,7 +66,7 @@ case "$cmd" in
   invalidate)
     # bank_0 (uint16 @ +0) = 0x00FF (BANK_INVALID_APP), keep bank_1 nibble/size as-is.
     # Page must be erased before write (flash), so rewrite word0 only via full page ops.
-    python3 scripts/invalidate_app.py
+    python3 fkclaude/scripts/invalidate_app.py
     ;;
   recover)
     nrfjprog -f nrf52 --recover

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Write RAM words over SWD without disturbing a live USB DFU session (see peek.sh).
 #
-#   scripts/poke.sh 0x2000CE30=4
+#   fkclaude/scripts/poke.sh 0x2000CE30=4
 # Each argument is <addr>=<value>.
 set -e
 JLINK=${JLINK:-/c/Program Files/SEGGER/JLink_V794e/JLink.exe}

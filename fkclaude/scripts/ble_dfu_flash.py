@@ -5,7 +5,7 @@ Exists so "BLE OTA still works" can be verified from this machine instead of
 needing a phone with nRF Connect. Uses packet receipt notifications for flow
 control, which the bootloader relies on to avoid being overrun.
 
-  python scripts/ble_dfu_flash.py --name PROM_DFU --pkg firmware.zip
+  python fkclaude/scripts/ble_dfu_flash.py --name PROM_DFU --pkg firmware.zip
 """
 import argparse
 import asyncio

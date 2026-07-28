@@ -6,10 +6,10 @@
 # the enumeration). J-Link Commander can halt, read and `go` in one session, which
 # survives it.
 #
-#   scripts/peek.sh 0x2000CE30,2 0x20009984,1 0x20009C54,1
+#   fkclaude/scripts/peek.sh 0x2000CE30,2 0x20009984,1 0x20009C54,1
 # Each argument is <addr>,<word count>.
 set -e
-REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 JLINK=${JLINK:-/c/Program Files/SEGGER/JLink_V794e/JLink.exe}
 SCRIPT=$(mktemp)
 

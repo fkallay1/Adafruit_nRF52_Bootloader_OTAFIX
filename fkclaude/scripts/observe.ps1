@@ -1,6 +1,6 @@
 # Observation cheat-sheet from the test plan, in one command.
-#   pwsh -File scripts/observe.ps1              # USB view only
-#   pwsh -File scripts/observe.ps1 -Ble         # also scan for the BLE DFU advert
+#   pwsh -File fkclaude/scripts/observe.ps1              # USB view only
+#   pwsh -File fkclaude/scripts/observe.ps1 -Ble         # also scan for the BLE DFU advert
 param(
   [string]$Vid = 'VID_239A',
   [switch]$Ble,

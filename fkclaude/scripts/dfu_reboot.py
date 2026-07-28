@@ -7,10 +7,10 @@ so the only ways to reach UF2 mode (mass storage) were a physical double tap or 
 the application to force a recovery boot. This does it non-destructively - the application
 is left untouched.
 
-  python scripts/dfu_reboot.py --port COM5 --mode uf2
-  python scripts/dfu_reboot.py --port COM5 --mode serial
-  python scripts/dfu_reboot.py --port COM5 --mode ota
-  python scripts/dfu_reboot.py --port COM5 --mode app      # plain reset, boots the app
+  python fkclaude/scripts/dfu_reboot.py --port COM5 --mode uf2
+  python fkclaude/scripts/dfu_reboot.py --port COM5 --mode serial
+  python fkclaude/scripts/dfu_reboot.py --port COM5 --mode ota
+  python fkclaude/scripts/dfu_reboot.py --port COM5 --mode app      # plain reset, boots the app
 
 The device must already be in serial DFU (1200-baud touch, double tap, or a recovery boot).
 A bootloader that predates the extension ignores packet type 0x06 entirely, so this is a

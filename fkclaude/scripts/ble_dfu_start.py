@@ -6,8 +6,8 @@ the image-size packet is what makes the bootloader erase bank 0, which is the
 point where it records the transport it is updating over. We then walk away
 without finishing, exactly like a phone going out of range.
 
-  python scripts/ble_dfu_start.py --name PROM_DFU --pkg firmware.zip
-  python scripts/ble_dfu_start.py --name PROM_DFU --pkg firmware.zip --send-init
+  python fkclaude/scripts/ble_dfu_start.py --name PROM_DFU --pkg firmware.zip
+  python fkclaude/scripts/ble_dfu_start.py --name PROM_DFU --pkg firmware.zip --send-init
 
 Exit 0 if the bootloader accepted START_DFU.
 """

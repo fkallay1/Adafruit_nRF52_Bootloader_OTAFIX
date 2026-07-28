@@ -5,7 +5,7 @@
 # *embeddable* distro: no pip, ignores PYTHONPATH) and no ARM toolchain in PATH.
 # We therefore build a small shim dir under .blenv/bin and prepend it to PATH.
 #
-# Usage:  . scripts/win_env.sh      (source it, don't execute it)
+# Usage:  . fkclaude/scripts/win_env.sh      (source it, don't execute it)
 #
 # Overridable:
 #   PIO_PYTHON     - python.exe used for the python3 shim
@@ -13,7 +13,7 @@
 #   NRFUTIL_PKG    - dir containing adafruit-nrfutil.py + site-packages
 #   NRFJPROG_DIR   - dir containing nrfjprog.exe
 
-REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE:-$0}")/.." && pwd)
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE:-$0}")/../.." && pwd)
 BLENV="$REPO_ROOT/.blenv"
 SHIMS="$BLENV/bin"
 PYLIB="$BLENV/pylib"

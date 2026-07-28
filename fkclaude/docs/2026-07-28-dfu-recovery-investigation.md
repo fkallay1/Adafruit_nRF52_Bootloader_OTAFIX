@@ -1,175 +1,12 @@
-# Bootloader DFU-recovery test rig
+# nRF52 bootloader DFU recovery - investigation log (2026-07-27/28)
 
-Tooling for developing and verifying the serial/USB DFU auto-recovery behaviour on
-a **ProMicro nRF52840 + J-Link**, without guessing at LED blink rates.
+Working notes from the session that produced the DFU recovery changes: what was measured,
+which hypotheses were disproved, and the traps that cost the most time. Kept because several
+conclusions here reversed earlier ones - anyone revisiting this should read it before
+re-treading the same ground.
 
-## Setup
-
-Everything is driven from Git Bash. `win_env.sh` builds a local shim dir
-(`.blenv/`, gitignored) because this machine has no `make`, no usable `python3`
-and no ARM toolchain on `PATH`.
-
-```sh
-. scripts/win_env.sh            # source it, don't execute
-```
-
-Requires: an ARM GCC toolchain, `nrfjprog` (nRF Command Line Tools), and Python
-with `pyserial` + `bleak` for the host-side test clients.
-
-## Build / flash
-
-```sh
-scripts/bl_build_flash.sh                     # build only (BOARD=promicro_nrf52840)
-scripts/bl_build_flash.sh --flash             # + flash bootloader (SD and app survive)
-scripts/bl_build_flash.sh --flash --with-sd --chiperase   # clean slate: BL+MBR+SD
-BOARD=xiao_nrf52840_ble scripts/bl_build_flash.sh --flash
-```
-
-The script derives the artifact name exactly the way the Makefile does rather than
-globbing `_build/`. This matters: `GIT_VERSION` gains a `-dirty` suffix as soon as
-the tree is modified, so the build dir accumulates differently-named hexes and a
-glob will happily flash a **stale** one - silently reflashing an old bootloader
-while you think you are testing your change. It also always passes `--verify`,
-since nrfjprog warns that programming can fail without reporting an error.
-
-## Observe
-
-```sh
-scripts/bl_dev.sh state                 # settings page + GPREGRET, decoded
-pwsh -File scripts/observe.ps1 -Ble     # USB CDC + UF2 volume + BLE advertisement
-python scripts/watch_usb.py --seconds 15   # catch a device that appears only briefly
-python scripts/ble_scan.py --timeout 8     # is the BLE DFU advert up?
-```
-
-How to read the USB view:
-
-| observation | meaning |
-|---|---|
-| CDC port **and** `PROMICRO` volume | bootloader in USB DFU (UF2+CDC) |
-| CDC port, **no** volume | serial-only DFU, or the application is running |
-| no CDC port, BLE advert | bootloader in BLE OTA mode |
-
-`bank_0`/`GPREGRET` from `bl_dev.sh state` disambiguate the middle row.
-
-## Drive a DFU
-
-```sh
-# serial, from a running app (1200-baud touch) or from an already-open DFU session
-python scripts/dfu_serial.py --port COM5 --pkg firmware.zip [--touch]
-
-# interrupt a flash to leave the app invalid (the failure this all exists for)
-python scripts/dfu_serial.py --port COM5 --pkg firmware.zip --touch --abort-hashes 250
-
-# BLE
-python scripts/ble_dfu_flash.py --name PROM_DFU --pkg firmware.zip   # full OTA
-python scripts/ble_dfu_start.py --name PROM_DFU --pkg firmware.zip   # start, then abandon
-```
-
-`scripts/invalidate_app.py` is a fast synthetic substitute for an aborted transfer
-(writes `bank_0 = BANK_INVALID_APP` directly); use a real abort for end-to-end runs.
-
-## Two traps that will waste your afternoon
-
-1. **`nrfjprog --memrd` halts the CPU.** Reading memory during a live USB DFU
-   session kills the enumeration, and the device then appears to be in *neither*
-   USB nor BLE mode. Observe USB/BLE first, read memory after, or reset in between.
-2. **Aborted transfers orphan the DFU client.** `adafruit-nrfutil` runs behind a
-   shim, so killing it can leave a python process holding the COM port. Every
-   later test then fails with "Access is denied" or "Target is not in DFU mode",
-   which looks exactly like a bootloader failure. `dfu_serial.py` now kills the
-   whole process tree; `pwsh -File scripts/free_port.ps1` cleans up strays.
-
-## Recovery
-
-A bad bootloader is always recoverable over SWD, and this was verified rather than
-assumed - `--recover` erases UICR too, so the restore must include it:
-
-```sh
-nrfjprog -f nrf52 --recover
-nrfjprog -f nrf52 --program _build/build-<board>/<name>_s140_6.1.1.hex \
-         --chiperase --verify --reset
-# the app is now gone -> the bootloader comes up in USB DFU; reflash it:
-python scripts/dfu_serial.py --port COM5 --pkg firmware.zip
-```
-
-Keep a known-good hex before flashing anything new. `.blenv/backup/` holds a full
-flash + UICR dump taken with `nrfjprog --readcode` / `--readuicr`.
-
-## Test matrix
-
-Results on ProMicro nRF52840, USB host attached unless stated:
-
-| # | case | expected | status |
-|---|---|---|---|
-| T0 | valid app, reset | boots app, no DFU | pass |
-| T1 | normal serial flash (1200-touch) | completes, app runs | pass |
-| T2 | abort mid-flash + reset | USB DFU, re-flashable with no double-tap | pass |
-| T3 | same with `GPREGRET=0` | still USB DFU | pass |
-| T4 | abort + **no VBUS** (battery) | BLE advert after the enum timeout | not run - same code path as T5 |
-| T5 | abort + **charger only** (VBUS, no data host) | USB up, no enumeration, falls back to BLE | pass (charge-only cable) |
-| T6 | retry a dirty session without reset | unreliable (pre-existing); a reset always recovers | pass |
-| T7 | full BLE OTA | completes, must not regress | pass |
-| T8 | `GPREGRET` serial-only override | CDC only, no UF2 drive - override wins | pass |
-| T9 | bad BL recovery | `--recover` + reflash restores | pass |
-| T10 | XIAO over the ESP web-flash bridge | end-to-end recovery | **pass** - fully hands-free |
-
-T10 needs the fixed bootloader on the XIAO first, and **the ESP bridge cannot deliver
-it**: the bridge flashes *application* packages only (its flasher reads
-`manifest["application"]` and sends an app-mode DFU START), while a bootloader update
-is a `softdevice_bootloader` package (`sd_bl.bin`, SD+BL update mode). Flash the BL
-with the XIAO plugged into the PC - double-tap and drop `update-xiao_..._nosd.uf2` on
-the `XIAO-BOOT` drive, or `adafruit-nrfutil dfu serial --package
-xiao_..._s140_7.3.0.zip` - then move it back to the ESP for the bridge scenarios.
-
-Transport-resume behaviour (second commit):
-
-| case | expected | status |
-|---|---|---|
-| interrupted serial DFU | `GPREGRET=0x57`, resumes USB DFU | pass |
-| interrupted BLE OTA | `GPREGRET=0xA8`, resumes **BLE even with USB attached** | pass |
-| repeated resets while advertising | stays on BLE | pass |
-| successful update | hint cleared, app boots | pass |
-| valid app + BLE OTA request | *not* sticky, reset boots the app | pass |
-| power loss | `GPREGRET` cleared by POR -> try USB, fall back to BLE | by construction |
-
-### T10 on a XIAO nRF52840 Sense over the ESP bridge
-
-Bootloader delivered as `.uf2` (double-tap + drop on `XIAO-SENSE`), which kept both
-the app and the SoftDevice. `INFO_UF2.TXT` confirmed the build.
-
-| step | result |
-|---|---|
-| normal flash through the bridge | **pass** (36 s, `done`) |
-| interrupt mid-flash | device **stays on USB**, listed at `/devices` as `2886:0045` - it does *not* disappear to BLE |
-| retry **without** a reset | **fails** - `DFU write failed` / `bootloader did not appear` |
-| after a single reset | comes back as `CDC,MSC` (UF2+CDC = the recovery path), flashes clean, app restored |
-
-So the fix does what it claims over the bridge - recovery lands on USB instead of BLE
-and needs no double-tap - but **one reset is still required** when the abort wedges
-the DFU transport.
-
-**Separate pre-existing bug this exposed.** `dfu_transport_serial.c:219` is written to
-self-heal a dirty session:
-
-```c
-case START_PACKET:
-    retval = dfu_start_pkt_handle(packet);
-    APP_ERROR_CHECK(retval);      // INVALID_STATE -> fault handler -> NVIC_SystemReset()
-```
-
-A rejected START should reset the chip and recover. It does not: after the host
-disconnects mid-transfer the serial transport stops ACKing anything at all, so no
-START is ever processed and the self-healing reset never fires. Most likely the
-`data_queue`/HCI buffers are left exhausted and packets are dropped in
-`rpc_transport_event_handler` before reaching the DFU state machine.
-
-This is independent of the recovery fix and predates it (it is the doc's optional
-"§5 stretch"), but it is the real blocker for hands-free web-flash recovery: the
-bridge has no way to reset the target (the bootloader ignores the 1200-baud touch -
-no `tud_cdc_line_coding_cb` - and `esp_restart()` does not drop VBUS). On the
-ProMicro the same wedge is T6; it stayed a footnote there only because a J-Link
-reset was always one command away. It is also intermittent - an immediate retry
-sometimes succeeds (T6b), a later one does not (T6c).
+For what the change *does* and how to use the rig, see `fkclaude/fcl_readme_dfu_recovery.md`
+and `fkclaude/scripts/README.md`.
 
 ## RESOLVED: retry after an interrupted flash
 
@@ -216,7 +53,7 @@ deepest setting). So this is a large improvement, not a proof of perfection.
 ## Investigation trail (kept for the dead ends; conclusions here were superseded above)
 
 Root cause of "a retry after an aborted flash is a coin flip". Measured on a wedged
-ProMicro over SWD with `scripts/peek.sh` / `scripts/poke.sh`, which read and write RAM
+ProMicro over SWD with `fkclaude/scripts/peek.sh` / `fkclaude/scripts/poke.sh`, which read and write RAM
 through J-Link Commander - `nrfjprog --memrd` hangs outright while the bootloader has
 a live USB DFU session.
 
@@ -294,7 +131,7 @@ bootloader fault. This silently invalidated a whole round of conclusions, includ
 making a working device look wedged while its PC register showed it happily running the
 application. `dfu_serial.py` now refuses to start until the port actually opens and
 exits with code **4** for that case, so harness failures can never be mistaken for
-device verdicts; `scripts/test_retry.sh` counts them separately.
+device verdicts; `fkclaude/scripts/test_retry.sh` counts them separately.
 
 ### CORRECTION - the 5/5 below is wrong, adafruit-nrfutil lies
 
@@ -499,7 +336,7 @@ nrfjprog -f nrf52 --memwr 0x4000051C --val 0x4E && nrfjprog -f nrf52 --reset
    -Speed 4000 -RTTSearchRanges "0x20000000 0x40000" -RTTChannel 0 rtt.log &
 
 # 4. Do NOT run nrfjprog while the logger holds the probe. Drive the device over USB
-#    instead (scripts/dfu_serial.py).
+#    instead (fkclaude/scripts/dfu_serial.py).
 ```
 
 Verified output during a real flash - 4142 bytes, the whole trace:
@@ -632,10 +469,10 @@ Two independent routes, both verified on the ProMicro. Either gives `CDC + MSC` 
 The serial transport had no equivalent of the BLE transport's `BLE_DFU_SYS_RESET`, so a host
 could not say "come back in UF2 mode". Added as a local extension - packet type `0x06`,
 payload = the GPREGRET magic to boot with (`0x57` UF2, `0x4e` serial, `0xa8` OTA, `0x00`
-plain reset). See `scripts/dfu_reboot.py`.
+plain reset). See `fkclaude/scripts/dfu_reboot.py`.
 
 ```sh
-python scripts/dfu_reboot.py --port COM5 --mode uf2     # serial DFU -> UF2 DFU, app intact
+python fkclaude/scripts/dfu_reboot.py --port COM5 --mode uf2     # serial DFU -> UF2 DFU, app intact
 ```
 
 Verified: `uf2` gives CDC+MSC with the app intact, `ota` comes up advertising over BLE with

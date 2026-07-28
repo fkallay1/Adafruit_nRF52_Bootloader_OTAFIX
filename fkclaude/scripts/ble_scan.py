@@ -4,7 +4,7 @@
 The whole point of the recovery design is "did it end up on USB or on BLE?", so
 the BLE half needs to be observable too, not inferred from LED blink speed.
 
-  python scripts/ble_scan.py --name PROM_DFU --timeout 8
+  python fkclaude/scripts/ble_scan.py --name PROM_DFU --timeout 8
 Exit 0 if seen, 1 if not.
 """
 import argparse

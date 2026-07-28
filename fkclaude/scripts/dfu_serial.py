@@ -6,18 +6,18 @@ the exact on-wire protocol the bootloader expects, and adds the one thing the
 recovery tests need: killing the transfer partway through.
 
   # normal full flash (test T1)
-  python scripts/dfu_serial.py --port COM5 --pkg firmware.zip
+  python fkclaude/scripts/dfu_serial.py --port COM5 --pkg firmware.zip
 
   # abort partway through the data phase (test T2/T3) -> leaves bank_0 invalid
-  python scripts/dfu_serial.py --port COM5 --pkg firmware.zip --abort-hashes 300
-  python scripts/dfu_serial.py --port COM5 --pkg firmware.zip --abort-after 10
+  python fkclaude/scripts/dfu_serial.py --port COM5 --pkg firmware.zip --abort-hashes 300
+  python fkclaude/scripts/dfu_serial.py --port COM5 --pkg firmware.zip --abort-after 10
 
 adafruit-nrfutil renders progress as a row of '#' marks (one per data burst), not
 percentages, so --abort-hashes is the byte-proportional knob; a full ProMicro app
 flash is ~860 marks / ~28 s.
 
   # 1200-baud touch to make a running app jump to serial DFU first
-  python scripts/dfu_serial.py --port COM5 --pkg firmware.zip --touch
+  python fkclaude/scripts/dfu_serial.py --port COM5 --pkg firmware.zip --touch
 
 Exit codes: 0 = completed, 10 = aborted as requested, other = failure.
 """

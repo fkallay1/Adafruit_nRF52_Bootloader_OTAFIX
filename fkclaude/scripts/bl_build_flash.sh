@@ -1,19 +1,19 @@
 #!/bin/sh
 # One-command build (+ optional J-Link flash) of the bootloader.
 #
-#   scripts/bl_build_flash.sh                     # build only (default board)
-#   scripts/bl_build_flash.sh --flash             # build + flash BL only (sectorerase, app kept)
-#   scripts/bl_build_flash.sh --flash --with-sd   # build + flash BL+SoftDevice
-#   scripts/bl_build_flash.sh --flash --chiperase # clean slate (wipes app too)
-#   scripts/bl_build_flash.sh --clean --flash
-#   BOARD=xiao_nrf52840_ble scripts/bl_build_flash.sh
+#   fkclaude/scripts/bl_build_flash.sh                     # build only (default board)
+#   fkclaude/scripts/bl_build_flash.sh --flash             # build + flash BL only (sectorerase, app kept)
+#   fkclaude/scripts/bl_build_flash.sh --flash --with-sd   # build + flash BL+SoftDevice
+#   fkclaude/scripts/bl_build_flash.sh --flash --chiperase # clean slate (wipes app too)
+#   fkclaude/scripts/bl_build_flash.sh --clean --flash
+#   BOARD=xiao_nrf52840_ble fkclaude/scripts/bl_build_flash.sh
 #
 set -e
 
-REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$REPO_ROOT"
 # shellcheck source=win_env.sh
-. "$REPO_ROOT/scripts/win_env.sh"
+. "$REPO_ROOT/fkclaude/scripts/win_env.sh"
 
 BOARD=${BOARD:-promicro_nrf52840}
 DO_FLASH=0

@@ -2,7 +2,7 @@
 """Poll the host's serial-port list fast enough to catch a device that only
 appears briefly (e.g. a bootloader that USB-DFUs for 3 s then reboots to BLE).
 
-  python scripts/watch_usb.py --seconds 15 --vid 239A
+  python fkclaude/scripts/watch_usb.py --seconds 15 --vid 239A
 """
 import argparse
 import sys
