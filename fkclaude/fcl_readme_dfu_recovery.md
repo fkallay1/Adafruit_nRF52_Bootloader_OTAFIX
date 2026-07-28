@@ -2,6 +2,7 @@
 
 What our bootloader changes do, how the device behaves after them, and how to flash them.
 
+- Reviewing/submitting the upstream PRs: `fkclaude/fcl_HowTo_review_upstream_prs.md`
 - Script reference for the test rig: `fkclaude/scripts/README.md`
 - How it was diagnosed, including the dead ends: `fkclaude/docs/2026-07-28-dfu-recovery-investigation.md`
 - Original design brief: `esp32-s3_USBIP/fkclaude/docs/2026-07-27-bootloader-dfu-recovery-design.md`
