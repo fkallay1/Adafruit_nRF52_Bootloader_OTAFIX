@@ -108,7 +108,7 @@ index 8de3cf7..257a800 100644
  
  /**@brief DFU Bank state code, which indicates wether the bank contains: A valid image, invalid image, or an erased flash.
 diff --git a/src/main.c b/src/main.c
-index bd99713..e64c3fc 100644
+index bd99713..a8c4d91 100644
 --- a/src/main.c
 +++ b/src/main.c
 @@ -107,9 +107,9 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
@@ -124,21 +124,27 @@ index bd99713..e64c3fc 100644
  #define DFU_MAGIC_SKIP                  0x6d
  
  #define DFU_DBL_RESET_MAGIC             0x5A1AD5      // SALADS
-@@ -120,6 +120,13 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
+@@ -120,6 +120,19 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
  #define BOOTLOADER_VERSION_REGISTER     NRF_TIMER2->CC[0]
  #define DFU_SERIAL_STARTUP_INTERVAL     1000
  
 +// How long we wait for a USB host to enumerate us before giving up on USB DFU.
 +//
-+// Generous on purpose: a host re-enumerating after a reset is not always quick, and being
-+// generous costs nothing when nothing answers at all - that case still ends in the same
-+// fallback, just a little later.
++// This replaces a literal 3000 in the bootloader_dfu_start() call below, so it is a change of
++// behaviour for the paths that already used it - single-tap reset, UF2 and serial-only - and not
++// only for the recovery added here. It is only observable when nothing enumerates at all, since
++// cancel_timeout_on_usb stops the timer as soon as the host answers: on battery, a device put into
++// DFU deliberately now takes 10 s rather than 3 s to give up and go back to the application.
++//
++// 3 s proved too tight to rely on. Measured on a ProMicro nRF52840, a host re-enumerating the
++// device after repeated resets is not always ready within 3 s, and recovery then flapped to BLE
++// with a perfectly good USB host attached - the exact failure this is meant to remove.
 +#define DFU_USB_ENUM_TIMEOUT            10000
 +
  // Allow for using reset button essentially to swap between application and bootloader.
  // This is controlled by a flag in the app and is the behavior of CPX and all Arcade boards when using MakeCode.
  // DFU_DBL_RESET magic is used to determined which mode is entered
-@@ -212,11 +219,27 @@ int main(void) {
+@@ -212,11 +225,27 @@ int main(void) {
      // clear in case we kept DFU_DBL_RESET_APP there
      (*dbl_reset_mem) = 0;
  
@@ -167,7 +173,7 @@ index bd99713..e64c3fc 100644
    NVIC_SystemReset();
  }
  
-@@ -286,6 +309,47 @@ static void check_dfu_mode(void) {
+@@ -286,6 +315,47 @@ static void check_dfu_mode(void) {
      (*dbl_reset_mem) = 0;
    }
  
@@ -215,7 +221,7 @@ index bd99713..e64c3fc 100644
    if ((dfu_start || !valid_app) && !serial_only_dfu && !uf2_dfu && !double_reset) {
      _ota_dfu = true; // set default to OTA only when no explicit UF2/serial/dbl-reset
    }
-@@ -298,6 +362,14 @@ static void check_dfu_mode(void) {
+@@ -298,6 +368,14 @@ static void check_dfu_mode(void) {
          screen_draw_ble();
        #endif
        led_state(STATE_BLE_DISCONNECTED);
@@ -230,7 +236,7 @@ index bd99713..e64c3fc 100644
        if (!_sd_inited) mbr_init_sd();
        _sd_inited = true;
        ble_stack_init();
-@@ -307,9 +379,12 @@ static void check_dfu_mode(void) {
+@@ -307,9 +385,12 @@ static void check_dfu_mode(void) {
      }
  
      // Initiate an update of the firmware.

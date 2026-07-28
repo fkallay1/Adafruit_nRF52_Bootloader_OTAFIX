@@ -46,3 +46,14 @@ One retry in 13 still failed transiently, uncorrelated with how far the aborted 
 got (5/5 at the deepest setting), so this is a large improvement rather than a proof of
 perfection.
 
+Re-verified on the final branches, each flashed on its own as well as merged. On a ProMicro
+nRF52840 with bank_0 read over SWD: this branch alone 2/3, merged with the stall timeout 3/3, merged
+with the recovery change 2/3, all four merged 3/3 - 10/12 in that run and 13/15 including the
+earlier one, consistent with the one-in-thirteen transient noted above.
+
+Also on a XIAO nRF52840 Sense (S140 7.3.0, no debugger), where the verdict is simply whether the
+application boots: with this fix, a retry issued immediately after an abort wrote the image and the
+application came up. Without it, on that same board, the client again reported 'Device programmed.'
+with a full 928 progress marks while nothing had been written and the application did not boot. The
+silent failure reproduces on a second board and a second SoftDevice.
+

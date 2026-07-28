@@ -34,10 +34,21 @@ on BLE entry only while !valid_app, which keeps a device with a working applicat
 being trapped in DFU. The UF2/MSC path never reports DFU_BANK_0_ERASED, so no hint is set
 for it.
 
-DFU_USB_ENUM_TIMEOUT is deliberately generous, since a host re-enumerating after a reset is
-not always quick; the cost is only paid when nothing answers at all. The DFU magics move to
-bootloader_types.h next to BOOTLOADER_DFU_START so main.c and the bootloader core share one
-definition.
+One existing value changes, and it is worth calling out rather than leaving in the diff: the
+literal 3000 passed to bootloader_dfu_start() becomes DFU_USB_ENUM_TIMEOUT at 10000. That call is
+already used by the single-tap reset, UF2 and serial-only paths, so those get the longer wait too.
+
+It is only observable when nothing enumerates at all - cancel_timeout_on_usb stops the timer the
+moment a host answers - so the practical effect is that a device put into DFU deliberately while on
+battery takes 10 s instead of 3 s to give up and return to the application. 3 s turned out to be
+too tight to rely on: measured on a ProMicro nRF52840, a host re-enumerating after repeated resets
+is not always ready inside 3 s, and recovery then flapped to BLE with a good USB host attached,
+which is the failure this PR exists to remove. If you would rather not touch the existing paths,
+the narrower change is to keep 3000 for them and use DFU_USB_ENUM_TIMEOUT only for the recovery
+added here - say so and I will split it.
+
+The DFU magics move to bootloader_types.h next to BOOTLOADER_DFU_START so main.c and the
+bootloader core share one definition.
 
 Verified on a ProMicro nRF52840 with a J-Link, reading the settings page and GPREGRET over
 SWD rather than inferring state from LED blink rates: valid app boots; normal serial flash;
@@ -47,4 +58,16 @@ device; full BLE OTA still completes; a valid app plus a BLE OTA request is not 
 and nrfjprog --recover plus reflash restores a bad bootloader. Also verified end to end on a
 XIAO nRF52840 Sense over an ESP32 USB/IP web-flash bridge: six abort-then-recover cycles,
 all six recovered on the first retry with no human action.
+
+Re-verified on the final branch, flashed on its own as well as merged with the others, since you
+may take only one of these. On a ProMicro nRF52840 with a J-Link, this branch alone: recovery comes
+up as CDC + mass storage with the PROMICRO volume; an interrupted BLE OTA leaves 0xA8 in GPREGRET
+and the boot after it stays on BLE instead of switching to USB. The same recovery result merged with
+the stall timeout, merged with the retry fix, and with all four together.
+
+Also on a XIAO nRF52840 Sense, which runs S140 7.3.0 rather than 6.1.1 and has no debugger, so the
+verdict comes from USB identity instead: after an interrupted serial DFU the board came back in UF2
+mode on USB - CDC + mass storage, with INFO_UF2.TXT reporting this branch's build - and not on BLE.
+With all four merged, the boot following the stall timeout's self-reset also came up on USB with
+mass storage.
 

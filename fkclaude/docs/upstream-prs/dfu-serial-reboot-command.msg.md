@@ -25,6 +25,11 @@ bank_0 still BANK_VALID_APP, so the application is untouched; mode=ota comes up 
 with no USB device; mode=app boots the application (program counter read back inside the
 application region).
 
+Re-verified on the final branch, alone and merged with the other three. On a ProMicro nRF52840,
+read over SWD: mode=uf2 reaches CDC + mass storage, mode=app boots the application, and bank_0 is
+unchanged across both reboots. On a XIAO nRF52840 Sense (S140 7.3.0, no debugger): mode=uf2 reaches
+UF2 mode, and mode=app boots the application again.
+
 Note the payload must occupy a whole word - the transport derives its length as
 (total_len / 4) - 1 words, so a shorter payload rounds down to zero words and the mode is
 silently ignored, leaving a plain reset.

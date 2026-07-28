@@ -48,6 +48,22 @@ the 64-bit divider any more. Confirmed by diffing the symbol tables: __udivmoddi
 __aeabi_ldiv0 and __aeabi_idiv0 are gone, against 20 bytes of newly referenced
 app_timer_cnt_get()/app_timer_cnt_diff_compute().
 
+Re-verified on the final branch, alone and merged, on a ProMicro nRF52840 with verdicts read over
+SWD: this branch alone self-resets 16.4 s after the abort, and a healthy 29 s flash - about 10 s of
+it erasing - does not trip it. Merged with the recovery change: 16.1 s, USB back 0.2 s later. With
+all four: 15.0 s, USB back 0.2 s later. Merged with the retry fix, the retry lands 3/3 and the
+healthy flash still does not trip it.
+
+On a XIAO nRF52840 Sense (S140 7.3.0, no debugger): 15.5 s after the abort. That board also showed
+what the absence of this costs. With only the recovery change installed, an aborted transfer left
+the bootloader waiting with no self-reset after 30 s - and because nothing could open a new session
+either, it accepted nothing at all until someone physically pressed reset. This timeout clears that
+state on its own in 15 s.
+
+Worth knowing for host tooling: with this installed, a client has roughly 15 s to retry before the
+device resets itself. After the reset the retry succeeds against the recovered bootloader, so
+nothing is lost - but a harness that pauses in between will see the reset rather than its own retry.
+
 Note for the nRF52832 forced-startup path: DFU_SERIAL_STARTUP_INTERVAL is unchanged and
 still yields a one-tick deadline, so that behaviour is equivalent.
 
