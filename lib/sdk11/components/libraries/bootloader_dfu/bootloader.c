@@ -55,6 +55,32 @@ static bool m_cancel_timeout_on_usb; /**< If set the timeout is cancelled when U
 APP_TIMER_DEF( _dfu_startup_timer );
 volatile bool dfu_startup_packet_received = false;
 
+/* The DFU timer ticks at a fixed rate and drives two independent timeouts:
+ *
+ * 1. Enumeration - "did a USB host turn up at all?". Expires after the timeout_ms passed
+ *    to bootloader_dfu_start() and leaves DFU, so the caller boots the app or falls back
+ *    to BLE OTA.
+ * 2. Stall - "did a transfer that had started go silent?". A host can vanish mid-flash
+ *    and, with the application already erased, the bootloader would otherwise wait
+ *    forever for the rest of an image that will never arrive. Rebooting gets it back to
+ *    a clean DFU state without anyone pressing reset.
+ *
+ * They are counted separately because the enumeration window wants to be generous while
+ * stall detection wants to be shorter, and one shared interval cannot be both.
+ *
+ * dfu_startup_packet_received is the activity flag: process_dfu_packet() sets it on every
+ * DFU packet, and the serial erase loop sets it per page, because erasing a large
+ * application takes ~90 ms per page - about 10 s for a 460 KB image - with no packets at
+ * all, which would otherwise look exactly like a stall.
+ */
+#define DFU_TICK_MS       1000                 /**< Supervision tick. */
+#define DFU_STALL_TICKS   15                   /**< Seconds of silence before a live transfer is declared dead. */
+
+static uint16_t m_dfu_enum_deadline_ticks;     /**< Enumeration deadline, in ticks. */
+static uint16_t m_dfu_wait_ticks;              /**< Ticks elapsed while not enumerated. */
+static uint8_t  m_dfu_stall_ticks;             /**< Consecutive ticks without DFU activity. */
+static bool     m_dfu_transfer_started;        /**< Set once the host has actually sent something. */
+
 /**@brief   Function for handling callbacks from pstorage module.
  *
  * @details Handles pstorage results for clear and storage operation. For detailed description of
@@ -84,9 +110,24 @@ static void dfu_startup_timer_handler(void * p_context)
 #ifdef NRF_USBD
   if (m_cancel_timeout_on_usb && tud_mounted())
   {
+    // Enumerated, so the enumeration deadline no longer applies: supervise progress.
+    if (dfu_startup_packet_received)
+    {
+      dfu_startup_packet_received = false;   // activity since the previous tick
+      m_dfu_transfer_started      = true;
+      m_dfu_stall_ticks           = 0;
+    }
+    else if (m_dfu_transfer_started && (++m_dfu_stall_ticks >= DFU_STALL_TICKS))
+    {
+      // A transfer began and then went silent: the host is gone. Start over clean.
+      NVIC_SystemReset();
+    }
     return;
   }
 #endif
+
+  // Not enumerated yet: hold off until the enumeration deadline.
+  if (++m_dfu_wait_ticks < m_dfu_enum_deadline_ticks) return;
 
   // nRF52832 forced DFU on startup
   // No packets are received within timeout, exit DFU mode
@@ -395,9 +436,17 @@ uint32_t bootloader_dfu_start(bool ota, uint32_t timeout_ms, bool cancel_timeout
     if ( timeout_ms )
     {
       dfu_startup_packet_received = false;
+      m_dfu_wait_ticks            = 0;
+      m_dfu_stall_ticks           = 0;
+      m_dfu_transfer_started      = false;
 
-      app_timer_create(&_dfu_startup_timer, APP_TIMER_MODE_SINGLE_SHOT, dfu_startup_timer_handler);
-      app_timer_start(_dfu_startup_timer, APP_TIMER_TICKS(timeout_ms), NULL);
+      m_dfu_enum_deadline_ticks = (timeout_ms + DFU_TICK_MS - 1) / DFU_TICK_MS;
+      if ( m_dfu_enum_deadline_ticks == 0 ) m_dfu_enum_deadline_ticks = 1;
+
+      // Repeated, not single shot: after the enumeration decision the same tick keeps
+      // supervising an established transfer (see dfu_startup_timer_handler).
+      app_timer_create(&_dfu_startup_timer, APP_TIMER_MODE_REPEATED, dfu_startup_timer_handler);
+      app_timer_start(_dfu_startup_timer, APP_TIMER_TICKS(DFU_TICK_MS), NULL);
     }
 
     err_code = dfu_transport_serial_update_start();

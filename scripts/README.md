@@ -440,3 +440,78 @@ make BOARD=<board> MKDIR="mkdir -p" DEBUG=1 all   # -> UICR BOOTADDR = 0xEA000
 Always `make clean` when toggling `DEBUG`. This was the third stale-artifact trap in this
 work, after the stale `_build` hex and the orphaned COM port - worth assuming staleness
 first whenever a change appears to have no effect.
+
+## Stall timeout (15 s) + self-reset, and how to use SEGGER RTT
+
+### Stall supervision - implemented and verified
+
+`bootloader.c` now drives two independent timeouts from one 1 s tick:
+
+- **enumeration** - expires after `timeout_ms` (`DFU_USB_ENUM_TIMEOUT`, raised to 10 s) and
+  leaves DFU, exactly as before;
+- **stall** - `DFU_STALL_TICKS` (15) consecutive ticks with no DFU activity while a
+  transfer had already started -> `NVIC_SystemReset()`.
+
+`dfu_startup_packet_received` is the activity flag. Crucially the serial erase loop in
+`dfu_single_bank.c` now sets it per page: erasing the region takes ~90 ms per page, about
+10 s for a 460 KB image, with no packets arriving. Without that, a 15 s threshold trips
+during a **normal** flash on a large image and reboots mid-erase - which is exactly how the
+first attempt at this failed.
+
+`DFU_USB_ENUM_TIMEOUT` was raised from 3 s to 10 s so the deliberate reboot cannot fall
+through to the BLE fallback while the host is still bringing the port back up.
+
+Measured on the ProMicro:
+
+| test | result |
+|---|---|
+| normal flash (27.7 s, ~10 s of it erasing) | pass - stall does **not** trip |
+| abort, then do nothing | self-reset at **15.07 s**, back on USB at **15.29 s** (0.22 s gap), **not** BLE |
+| flash after the self-reset, no human action | pass, `bank_0 = VALID_APP` |
+| retry within the 15 s window (no reset involved) | 3/3 pass - handled by the HCI resync + DFU re-init |
+| T7 full BLE OTA | pass (OTA has no such timer, so it is unaffected) |
+| T0 valid app boots | pass |
+
+So the two mechanisms compose: a retry inside 15 s succeeds without any reboot, and if no
+host ever comes back the device recovers itself and waits on USB, ready to be flashed.
+
+### SEGGER RTT - working recipe
+
+`PRINTF` in the bootloader goes to RTT under `DEBUG=1`. Four things must line up, and each
+one silently defeats RTT on its own:
+
+```sh
+# 1. ALWAYS clean when toggling DEBUG - make does not rebuild on CFLAGS changes, and a
+#    stale bootloader_settings.o leaves UICR pointing at the non-debug 0xF4000 while the
+#    code links at 0xEA000, so the chip runs the OLD bootloader.
+make BOARD=promicro_nrf52840 MKDIR="mkdir -p" DEBUG=1 clean
+make BOARD=promicro_nrf52840 MKDIR="mkdir -p" DEBUG=1 all
+nrfjprog -f nrf52 --program _build/build-<board>/<name>_nosd.hex --sectoranduicrerase --verify --reset
+nrfjprog -f nrf52 --memrd 0x10001014 --n 4     # must read 000EA000
+
+# 2. Keep the bootloader RESIDENT. Once it jumps to the application, the app's RAM
+#    overwrites the RTT control block and the logger will never find it.
+nrfjprog -f nrf52 --memwr 0x4000051C --val 0x4E && nrfjprog -f nrf52 --reset
+
+# 3. Give a wide search range - the default does not cover the bootloader's RAM.
+"/c/Program Files/SEGGER/JLink_V794e/JLinkRTTLogger.exe" -Device NRF52840_XXAA -If SWD \
+   -Speed 4000 -RTTSearchRanges "0x20000000 0x40000" -RTTChannel 0 rtt.log &
+
+# 4. Do NOT run nrfjprog while the logger holds the probe. Drive the device over USB
+#    instead (scripts/dfu_serial.py).
+```
+
+Verified output during a real flash - 4142 bytes, the whole trace:
+
+```
+Bootloader Start
+Erase 0x00026000 ... Erase 0x000EA000
+Write 0x00026000 ... Write 0x00096000
+App is valid
+SD_MBR_COMMAND_INIT_SD
+SoftDevice exist
+```
+
+The `DEBUG=1` layout moves the bootloader to `0xEA000` and sets
+`DFU_APP_DATA_RESERVED=0`, so it is a diagnostic build only - do not ship it, and remember
+to `make clean` again before building a normal one.

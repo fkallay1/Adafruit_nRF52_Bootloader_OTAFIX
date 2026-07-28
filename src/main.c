@@ -114,7 +114,14 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
 
 // How long we wait for a USB host to enumerate us before giving up on USB DFU
 // and falling back to BLE OTA (see usb_recovery in check_dfu_mode()).
-#define DFU_USB_ENUM_TIMEOUT            3000
+//
+// Generous on purpose. A host re-enumerating us after a reset is not always quick, and
+// the stall supervision in bootloader.c reboots the device on purpose when a transfer
+// dies - with 3000 here, that reboot could fall through to BLE while a perfectly good
+// USB host was still bringing the port up, which is the disappearing-from-USB behaviour
+// this path exists to avoid. The cost is only paid when nothing answers at all: on
+// battery or a dumb charger, recovery waits this long before advertising over BLE.
+#define DFU_USB_ENUM_TIMEOUT            10000
 
 #define DFU_DBL_RESET_MAGIC             0x5A1AD5      // SALADS
 #define DFU_DBL_RESET_APP               0x4ee5677e
