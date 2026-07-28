@@ -35,6 +35,7 @@ and Python with `pyserial` + `bleak`.
 | `poke.sh` | Writes RAM words over SWD the same way - used for single-variable controlled experiments. |
 | `test_retry.sh` | Measures how often a retry after an interrupted flash succeeds, over several cycles, counting harness failures separately. |
 | `pr_hw_matrix.sh` | Flashes one PR branch, or a merge of several, and runs exactly the tests that PR claims. Backs the device up first and restores it between cases, so per-case verdicts are comparable. |
+| `xiao_bl_case.sh` | Same idea for a board with **no debugger**: installs one case's bootloader over USB (the project's SD+BL DFU package) and puts the application back over whichever transport the board came up on. |
 | `observe.ps1` | PowerShell. One-shot observation: USB CDC ports, UF2 volume, and optionally the BLE advert. |
 | `free_port.ps1` | PowerShell. Kills leftover DFU clients still holding the COM port. |
 
