@@ -171,7 +171,49 @@ ProMicro the same wedge is T6; it stayed a footnote there only because a J-Link
 reset was always one command away. It is also intermittent - an immediate retry
 sometimes succeeds (T6b), a later one does not (T6c).
 
-## Investigating the DFU transport wedge (unfinished)
+## RESOLVED: retry after an interrupted flash
+
+**Root cause.** `m_packet_expected_seq_number` in `hci_transport.c` is initialised only
+in `hci_transport_open()`, which runs once per boot, so an interrupted transfer leaves
+it mid-stream. The next host session starts numbering again at
+`INITIAL_ACK_NUMBER_EXPECTED`, so its first packets mismatch - and the mismatch path
+**acknowledges the packet and then discards it**. The peer therefore believes its
+packet was delivered. For DFU that is silently destructive: the START is thrown away,
+the sequence numbers then drift into alignment, and the entire image is streamed into a
+state machine that never started. Nothing is written and the host still reports success.
+
+Proven with SWD-readable counters: during a retry, `START seen` stayed at 1 while 899
+data packets were processed, and exactly 3 packets were ACKed-then-discarded (zero
+during the original transfer).
+
+**Fix, two parts, both needed:**
+
+1. `hci_transport.c` - treat a jump back to the initial sequence number as a session
+   restart and resync, so the new session's START is actually delivered. Safe because
+   in normal operation the peer only sends the expected number or a retransmission of
+   the previous one, since it advances solely on our acknowledgement.
+2. `dfu_single_bank.c` - `dfu_start_pkt_handle()` accepts a START that arrives while the
+   state machine is parked mid-stream, instead of returning `NRF_ERROR_INVALID_STATE`.
+   The serial transport `APP_ERROR_CHECK`s that error and so rebooted the chip in the
+   middle of the new host's handshake; BLE could only report it, never recover.
+   `DFU_STATE_PREPARING` is still refused, because an erase may be in flight.
+
+**Measured, verdict read from the device (`bank_0`), never from the DFU client:**
+
+| bootloader | retry without reset |
+|---|---|
+| unmodified | **0 / 3** |
+| part 2 only | 0 / 3 |
+| part 1 only (implied - START delivered but then refused) | reboots mid-handshake |
+| **both parts** | **12 / 13** |
+
+Regressions after the fix: T0 app boots, T1 normal serial flash, T2 abort+reset lands on
+USB DFU, T7 full BLE OTA (95 s) - all pass.
+
+One retry in 13 still failed, transiently and not correlated with abort depth (5/5 at the
+deepest setting). So this is a large improvement, not a proof of perfection.
+
+## Investigation trail (kept for the dead ends; conclusions here were superseded above)
 
 Root cause of "a retry after an aborted flash is a coin flip". Measured on a wedged
 ProMicro over SWD with `scripts/peek.sh` / `scripts/poke.sh`, which read and write RAM

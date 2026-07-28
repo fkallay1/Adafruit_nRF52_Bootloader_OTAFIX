@@ -330,7 +330,23 @@ uint32_t dfu_start_pkt_handle(dfu_update_packet_t * p_packet)
         m_functions.activate = dfu_activate_app;
     }
 
-    if ( DFU_STATE_IDLE != m_dfu_state ) return NRF_ERROR_INVALID_STATE;
+    /* A START packet begins a fresh session. If a previous transfer was interrupted and
+     * left this state machine parked mid-stream, start over instead of refusing: the
+     * serial transport APP_ERROR_CHECK()s the error and reboots the chip in the middle
+     * of the new host's handshake, and BLE can only report it, never recover from it.
+     * PREPARING is excluded because an erase may be in flight. */
+    if ( DFU_STATE_PREPARING == m_dfu_state ) return NRF_ERROR_INVALID_STATE;
+
+    if ( DFU_STATE_IDLE != m_dfu_state )
+    {
+        m_data_received      = 0;
+        m_init_packet_length = 0;
+        m_image_crc          = 0;
+        dfu_page_erased      = NULL;
+        dfu_image_page_count = 0;
+        dfu_base_address     = 0;
+        m_dfu_state          = DFU_STATE_IDLE;
+    }
 
     m_functions.prepare(m_image_size);
 
