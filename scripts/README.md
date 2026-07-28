@@ -254,7 +254,37 @@ application. `dfu_serial.py` now refuses to start until the port actually opens 
 exits with code **4** for that case, so harness failures can never be mistaken for
 device verdicts; `scripts/test_retry.sh` counts them separately.
 
-### The premise was wrong: measured baseline is 5/5
+### CORRECTION - the 5/5 below is wrong, adafruit-nrfutil lies
+
+Everything in the section that follows was measured with "adafruit-nrfutil printed
+Device programmed" as the success criterion. **That criterion is invalid.** On serial the
+DFU-layer error never reaches the host: dfu_transport_serial.c only APP_ERROR_CHECK()s
+it locally, so nothing goes back over the wire. The host therefore streams the whole
+image into a session that ignores it, gets HCI-level ACKs for every packet, and reports
+success while the device wrote nothing.
+
+Re-measured with the verdict read from the device instead (`bank_0` in the settings page
+over SWD, VALID_APP or not):
+
+| bootloader | nrfutil says | bank_0 says |
+|---|---|---|
+| unmodified | "Device programmed." 3/3 | **NOT programmed 3/3** |
+| + `dfu_start_pkt_handle` re-init | "Device programmed." 3/3 | **NOT programmed 3/3** |
+
+So a retry after an interrupted flash **never** works without a reset, the bootloader
+really is left wedged (`m_dfu_state = DFU_STATE_RX_DATA_PKT`), and the re-init fix
+changes nothing measurable - `m_data_received` and `m_dfu_state` come out bit-identical
+with and without it, i.e. the START never reaches dfu_start_pkt_handle because the
+transport drops it first. The fix was therefore not committed.
+
+The ESP bridge was the honest reporter all along: `web_flash.cpp` verifies the device
+actually rebooted into the app, which is why it said "flashed, but the device did not
+reboot into the app - the image was rejected or the bootloader session is dirty".
+
+**Any future test of this must verify from the device side, never from the DFU client's
+exit status.**
+
+### Superseded: the (wrong) 5/5 measurement
 
 Everything above assumed "retry after an aborted flash is broken on the bootloader
 side". A controlled measurement says otherwise. Five cycles of abort-then-retry with
