@@ -70,15 +70,22 @@ volatile bool dfu_startup_packet_received = false;
  *
  * dfu_startup_packet_received is the activity flag: process_dfu_packet() sets it on every
  * DFU packet, and the serial erase loop sets it per page, because erasing a large
- * application takes ~90 ms per page - about 10 s for a 460 KB image - with no packets at
- * all, which would otherwise look exactly like a stall.
+ * application takes ~90 ms per page with no packets at all - about 10 s for a 460 KB image
+ * and ~17 s for a 768 KB one - which would otherwise look exactly like a stall.
+ *
+ * The stall check measures *elapsed time* rather than counting handler invocations. That
+ * distinction matters: a long blocking erase stops app_timer from running, and it then
+ * catches up by calling this handler many times in immediate succession. Counting
+ * invocations, only the first of that burst sees the activity flag and the rest run the
+ * counter straight past the threshold - which rebooted the device at the exact moment a
+ * 17 s erase finished, killing a perfectly healthy flash of a large image.
  */
 #define DFU_TICK_MS       1000                 /**< Supervision tick. */
-#define DFU_STALL_TICKS   15                   /**< Seconds of silence before a live transfer is declared dead. */
+#define DFU_STALL_MS      15000                /**< Silence before a live transfer is declared dead. */
 
 static uint16_t m_dfu_enum_deadline_ticks;     /**< Enumeration deadline, in ticks. */
 static uint16_t m_dfu_wait_ticks;              /**< Ticks elapsed while not enumerated. */
-static uint8_t  m_dfu_stall_ticks;             /**< Consecutive ticks without DFU activity. */
+static uint32_t m_dfu_last_activity;           /**< app_timer count at the last sign of activity. */
 static bool     m_dfu_transfer_started;        /**< Set once the host has actually sent something. */
 
 /**@brief   Function for handling callbacks from pstorage module.
@@ -111,13 +118,16 @@ static void dfu_startup_timer_handler(void * p_context)
   if (m_cancel_timeout_on_usb && tud_mounted())
   {
     // Enumerated, so the enumeration deadline no longer applies: supervise progress.
+    uint32_t const now = app_timer_cnt_get();
+
     if (dfu_startup_packet_received)
     {
-      dfu_startup_packet_received = false;   // activity since the previous tick
+      dfu_startup_packet_received = false;   // activity since we last looked
       m_dfu_transfer_started      = true;
-      m_dfu_stall_ticks           = 0;
+      m_dfu_last_activity         = now;
     }
-    else if (m_dfu_transfer_started && (++m_dfu_stall_ticks >= DFU_STALL_TICKS))
+    else if (m_dfu_transfer_started &&
+             (app_timer_cnt_diff_compute(now, m_dfu_last_activity) >= APP_TIMER_TICKS(DFU_STALL_MS)))
     {
       // A transfer began and then went silent: the host is gone. Start over clean.
       NVIC_SystemReset();
@@ -437,7 +447,7 @@ uint32_t bootloader_dfu_start(bool ota, uint32_t timeout_ms, bool cancel_timeout
     {
       dfu_startup_packet_received = false;
       m_dfu_wait_ticks            = 0;
-      m_dfu_stall_ticks           = 0;
+      m_dfu_last_activity         = app_timer_cnt_get();
       m_dfu_transfer_started      = false;
 
       m_dfu_enum_deadline_ticks = (timeout_ms + DFU_TICK_MS - 1) / DFU_TICK_MS;

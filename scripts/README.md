@@ -466,6 +466,7 @@ Measured on the ProMicro:
 | test | result |
 |---|---|
 | normal flash (27.7 s, ~10 s of it erasing) | pass - stall does **not** trip |
+| 786432-byte image, ~17.3 s of erase (longer than the 15 s threshold) | pass - see the elapsed-time note below |
 | abort, then do nothing | self-reset at **15.07 s**, back on USB at **15.29 s** (0.22 s gap), **not** BLE |
 | flash after the self-reset, no human action | pass, `bank_0 = VALID_APP` |
 | retry within the 15 s window (no reset involved) | 3/3 pass - handled by the HCI resync + DFU re-init |
@@ -540,3 +541,40 @@ One timing note: the ESP's post-flash verification window is ~6 s while the self
 takes 15 s, so an attempt made *during* those 15 s can still report failure. The next one
 succeeds. `BOOTLOADER_WAIT_MS` in web_flash.cpp is already 15 s, which is why the
 re-enumeration is caught.
+
+### The stall check must measure elapsed time, not count ticks
+
+The first implementation counted handler invocations, assuming they are one second apart.
+They are not. A long blocking erase stops `app_timer` from running, and it then **catches up
+by calling the handler many times in immediate succession**. Only the first of that burst
+sees the activity flag; the rest run the counter straight past the threshold.
+
+Measured with a deliberately padded 786432-byte package (192 pages, ~17.3 s of erase):
+
+| build | result |
+|---|---|
+| counting invocations, threshold 15 | **reset at 17.34 s** - killed a healthy flash the moment the erase finished |
+| counting invocations, threshold 60 | passes (46.9 s) - which is what proved the stall timer was the culprit |
+| **elapsed time via `app_timer_cnt_get()`, threshold 15 s** | **passes** (47.1 s, `bank_0=VALID`, size `0xC0000`) |
+
+So marking each erased page as activity is necessary but not sufficient - the check itself
+has to be time-based:
+
+```c
+uint32_t const now = app_timer_cnt_get();
+if (dfu_startup_packet_received) { ...; m_dfu_last_activity = now; }
+else if (m_dfu_transfer_started &&
+         app_timer_cnt_diff_compute(now, m_dfu_last_activity) >= APP_TIMER_TICKS(DFU_STALL_MS))
+    NVIC_SystemReset();
+```
+
+Re-verified afterwards: abandoned transfer still self-resets (15.94 s, USB back at 16.14 s),
+normal flash unaffected, retry-within-the-window 2/2.
+
+To reproduce the long-erase case, pad an image and repackage it - the erase loop length comes
+from the size **declared in the START packet**, so a padded `.bin` is enough:
+
+```python
+padded = app + b"ÿ" * (0xC0000 - len(app))     # keep under 0xC4000 for nRF52840
+# write at offset 0x26000, then: adafruit-nrfutil dfu genpkg --dev-type 0x0052 --application padded.hex out.zip
+```
