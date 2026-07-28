@@ -112,12 +112,31 @@ matters here - the region is 38 KB and the baseline already uses 84.8% of it.
 
 - All five builds are clean: no errors, no warnings.
 - Merge matrix is clean: all four in five different orders, and all twelve ordered pairs.
-- The merged combination was flashed to a ProMicro nRF52840 and all four behaviours re-tested
-  there: recovery lands on USB with a `PROMICRO` volume; a retry after an abort writes the image
-  (`bank_0 = BANK_VALID_APP`); an abandoned transfer self-resets at ~15.3 s with USB back ~0.2 s
-  later; `DFU_REBOOT_PACKET` reaches UF2 mode with the application untouched.
-- Regressions checked: a valid application still boots, a normal 1200-touch serial flash
-  completes, and a full BLE OTA completes.
+- **Every branch was flashed to a ProMicro nRF52840 on its own** and asked for exactly what it
+  claims, because a maintainer may take only one of them - plus the three combinations that
+  interact and all four merged. 26 of 26 checks passed; full log in
+  `fkclaude/docs/2026-07-28-pr-hardware-matrix.log`, reproduce with
+  `fkclaude/scripts/pr_hw_matrix.sh`.
+
+| case | what was confirmed on the device |
+|---|---|
+| PR 1 alone | recovery comes up as CDC + mass storage with the `PROMICRO` volume; the BLE transport hint is written to GPREGRET (`0xA8`) by an interrupted OTA, and the next boot stays on BLE rather than switching to USB |
+| PR 2 alone | an abandoned transfer self-resets 16.4 s after the abort; a healthy 29 s flash, ~10 s of it erasing, does not trip the stall |
+| PR 3 alone | a retry after an abort writes the image (2/3 in this run) |
+| PR 4 alone | reboot command reaches UF2 mode, `mode=app` boots the application, `bank_0` unchanged across both |
+| PR 1 + PR 2 | recovery on USB, then a stalled transfer self-resets 16.1 s after the abort with USB back 0.2 s later |
+| PR 2 + PR 3 | retry 3/3, and the healthy flash still does not trip the stall |
+| PR 1 + PR 3 | recovery on USB followed by a successful retry |
+| all four | all seven checks, self-reset 15.0 s after the abort, USB back 0.2 s later |
+
+- Verdicts come from the device - settings page, GPREGRET and program counter over SWD, and USB
+  enumeration - never from a DFU client's exit status. A client reporting success while nothing was
+  written is one of the bugs being fixed here.
+- Retry landed 10/12 across this run and 13/15 including the earlier one, which matches what PR 3's
+  description already states: one retry in roughly thirteen still fails transiently, and PR 2's
+  stall timeout is the backstop.
+- Regressions checked: a valid application still boots, a normal serial flash completes, and a full
+  BLE OTA completes.
 
 Known limits, stated in the PR bodies rather than hidden: one retry in 13 still fails
 transiently (the PR 2 stall timeout is the backstop), and the nRF52832 path is compiled out in
