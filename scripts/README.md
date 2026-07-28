@@ -395,3 +395,48 @@ followed by "bootloader did not appear (timeout)".
 So the remaining failure is host-side, in the bridge, not in the bootloader: after a
 failed probe or write it should re-probe the *same* busid rather than only waiting for a
 new device to appear.
+
+## Three follow-up questions, answered with measurements
+
+**Does a reset fix the bad state? Yes - always.** A fresh boot runs
+`hci_transport_open()` (which reinitialises `m_packet_expected_seq_number`) and
+`dfu_init()` (which sets `DFU_STATE_IDLE`), so both defects behind the wedge are
+cleared. Every test cycle in this file starts with a reset and its first flash always
+works. A reset was never the problem; automating one was.
+
+**So why is a timeout-triggered reset not a good fix?** Two measured reasons:
+
+1. The serial path erases the whole application region up front, ~90 ms per page, so a
+   460 KB image means **~10 s with no DFU packets at the start of every flash** (the ESP
+   budgets exactly that: `erase_ms = (image_size/4096 + 1) * 90`). A 4-second inactivity
+   threshold therefore fired *mid-erase* and rebooted the chip during **normal** flashes.
+   Any such supervision has to sit well above 10 s.
+2. After the reboot the device re-enters the recovery path, which grants USB only
+   `DFU_USB_ENUM_TIMEOUT` (3 s) to re-enumerate. After repeated resets the host was not
+   always that quick, so the device fell through to the BLE fallback and *left USB* -
+   the opposite of what the web-flash case needs. Measured: `PROM_DFU` advertising with
+   no USB device at all.
+
+Both are fixable (threshold > 15 s, longer enumeration window), so a timeout reset is
+implementable - but it is a blunt workaround: it loses the USB session and costs a reboot
+plus a host retry every time, instead of letting the retry simply succeed. With the real
+fix it is unnecessary. It would still have value as a *safety net* for the case no host
+ever returns, leaving the device parked in DFU with an erased application forever.
+
+**Why SEGGER RTT was abandoned - a stale object file, not an RTT problem.** The
+bootloader's `PRINTF` goes to RTT under `DEBUG=1`, and `JLinkRTTClient/Logger/Viewer` are
+installed. The `DEBUG=1` build appeared broken because its hex still carried
+`UICR BOOTADDR = 0xF4000` while the code was linked at `0xEA000` (the debug linker moves
+FLASH down by 40 K), which would have run the *stale* bootloader still sitting at
+0xF4000. Cause: `m_uicr_bootloader_start_address = BOOTLOADER_REGION_START` lives in
+`bootloader_settings.c`, and **make does not rebuild when only CFLAGS change**, so the
+object file from the non-debug build was reused. A clean build is correct:
+
+```sh
+make BOARD=<board> MKDIR="mkdir -p" DEBUG=1 clean
+make BOARD=<board> MKDIR="mkdir -p" DEBUG=1 all   # -> UICR BOOTADDR = 0xEA000
+```
+
+Always `make clean` when toggling `DEBUG`. This was the third stale-artifact trap in this
+work, after the stale `_build` hex and the orphaned COM port - worth assuming staleness
+first whenever a change appears to have no effect.
