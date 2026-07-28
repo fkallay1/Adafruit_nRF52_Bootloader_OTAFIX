@@ -111,7 +111,7 @@ Results on ProMicro nRF52840, USB host attached unless stated:
 | T7 | full BLE OTA | completes, must not regress | pass |
 | T8 | `GPREGRET` serial-only override | CDC only, no UF2 drive - override wins | pass |
 | T9 | bad BL recovery | `--recover` + reflash restores | pass |
-| T10 | XIAO over the ESP web-flash bridge | end-to-end recovery | partial - see below |
+| T10 | XIAO over the ESP web-flash bridge | end-to-end recovery | **pass** - fully hands-free |
 
 T10 needs the fixed bootloader on the XIAO first, and **the ESP bridge cannot deliver
 it**: the bridge flashes *application* packages only (its flasher reads
@@ -515,3 +515,28 @@ SoftDevice exist
 The `DEBUG=1` layout moves the bootloader to `0xEA000` and sets
 `DFU_APP_DATA_RESERVED=0`, so it is a diagnostic build only - do not ship it, and remember
 to `make clean` again before building a normal one.
+
+## T10 re-run with the complete fix: hands-free recovery over the ESP bridge
+
+XIAO nRF52840 Sense, production bootloader `-13-g8a00dab`, delivered as `.uf2` (app and
+SoftDevice preserved). The scenario that previously needed a physical reset:
+
+```
+normal flash over the bridge                      done, 35 s
+abort mid-flash at 151552 bytes
+  -> 1-5 | 2886:0045 | CDC        wedged bootloader (ESP had touched it to serial-only)
+  -> 1-6 | 2886:0045 | CDC,MSC    self-reset at ~15 s, back via the recovery path, on USB
+retry, no human action            done, 32.5 s
+  -> 1-7 | 2886:8044 | CDC        application running again
+```
+
+**No ESP firmware change was needed** - the earlier proposal to re-probe the same busid is
+unnecessary, and the trace shows why. The self-reset gives the device a *new* identity
+(`1-5` -> `1-6`), which satisfies `wait_for_reenum()`'s "identity not in the snapshot"
+condition, and `run_dfu(probe=true)` then finds a clean IDLE bootloader on the first try
+(`log:checking 1-6...` straight into flashing, `enter_dfu` never called).
+
+One timing note: the ESP's post-flash verification window is ~6 s while the self-reset
+takes 15 s, so an attempt made *during* those 15 s can still report failure. The next one
+succeeds. `BOOTLOADER_WAIT_MS` in web_flash.cpp is already 15 s, which is why the
+re-enumeration is caught.
