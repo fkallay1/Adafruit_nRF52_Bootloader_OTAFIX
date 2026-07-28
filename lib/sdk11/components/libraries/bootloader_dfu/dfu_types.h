@@ -86,6 +86,21 @@ static inline bool is_sd_existed(void)
 #define DATA_PACKET                     0x04                                                            /**< Packet identifies for a Data Packet. */
 #define STOP_DATA_PACKET                0x05                                                            /**< Packet identifies for the Data Stop Packet. */
 
+/**@brief Local extension: ask the bootloader to reboot into a chosen DFU mode.
+ *
+ * The serial transport has no equivalent of the BLE transport's BLE_DFU_SYS_RESET, so a
+ * host had no way to say "start over" or "come back with mass storage" - the only routes
+ * were a physical double tap or destroying the application to force a recovery boot.
+ *
+ * Payload is one byte, the GPREGRET magic to boot with (see main.c):
+ *   0x57 UF2 (CDC + MSC)   0x4e serial only (CDC)   0xa8 BLE OTA   0x00 plain reset
+ *
+ * Deliberately outside the 0x00..0x05 range Nordic defines, so a bootloader that predates
+ * this extension drops it in the default case of process_dfu_packet() and carries on. A
+ * host can therefore probe with it harmlessly: if the device re-enumerates, it understood.
+ */
+#define DFU_REBOOT_PACKET               0x06                                                            /**< Packet identifies a reboot request (local extension). */
+
 #define DFU_UPDATE_SD                   0x01                                                            /**< Bit field indicating update of SoftDevice is ongoing. */
 #define DFU_UPDATE_BL                   0x02                                                            /**< Bit field indicating update of bootloader is ongoing. */
 #define DFU_UPDATE_APP                  0x04                                                            /**< Bit field indicating update of application is ongoing. */

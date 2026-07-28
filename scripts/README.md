@@ -621,3 +621,73 @@ feature could offer ".uf2 upload" whenever a device is in UF2 mode, covering boo
 updates over the bridge. It needs the ESP to issue SCSI WRITE10 - `ghostfat` parses UF2
 blocks straight out of the writes, so no FAT driver is required - and it only applies when
 the device is already in UF2 mode, because the ESP cannot force 0x57 through a 1200-touch.
+
+## Reaching UF2 mode (mass storage) on demand, without destroying the application
+
+Two independent routes, both verified on the ProMicro. Either gives `CDC + MSC` with
+`bank_0` still `BANK_VALID_APP`, i.e. the application survives.
+
+### 1. New bootloader command: `DFU_REBOOT_PACKET` (0x06)
+
+The serial transport had no equivalent of the BLE transport's `BLE_DFU_SYS_RESET`, so a host
+could not say "come back in UF2 mode". Added as a local extension - packet type `0x06`,
+payload = the GPREGRET magic to boot with (`0x57` UF2, `0x4e` serial, `0xa8` OTA, `0x00`
+plain reset). See `scripts/dfu_reboot.py`.
+
+```sh
+python scripts/dfu_reboot.py --port COM5 --mode uf2     # serial DFU -> UF2 DFU, app intact
+```
+
+Verified: `uf2` gives CDC+MSC with the app intact, `ota` comes up advertising over BLE with
+no USB, `app` boots the application (PC read back inside the app region).
+
+**It is backward compatible by construction.** Nordic defines packet types 0x00..0x05 and
+`process_dfu_packet()` drops anything else in its `default:` case, so a bootloader that
+predates the extension ignores it and carries on - verified by flashing the pre-extension
+bootloader, sending the packet and watching USB: no re-enumeration, application untouched.
+A host can therefore probe with it harmlessly: if the device re-enumerates it understood, if
+nothing happens the bootloader is older.
+
+Payload gotcha: the bootloader computes payload length as `(total_len / 4) - 1` **words**, so
+the mode needs its own 32-bit word. A 5-byte payload rounds down to zero words and the mode
+is silently ignored (the device just resets).
+
+### 2. Patch the 1200-baud touch in the application's core
+
+`enterSerialDfu()` -> `enterUf2Dfu()` in `Adafruit_TinyUSB_nrf.cpp`'s
+`TinyUSB_Port_EnterDFU()`. Both magics keep CDC, so serial DFU still works; MSC is added.
+`wiring.c` already provides `enterUf2Dfu()`, `enterSerialDfu()` and `enterOTADfu()`, all
+declared in `wiring.h`, so no new core API is needed.
+
+Verified: plain 1200-baud touch -> CDC+MSC, `bank_0` still valid.
+
+**Two traps here.** MeshCore does not use the stock core - `platformio.ini` pins a fork,
+`meshcore-dev/Adafruit_nRF52_Arduino#d541301`, installed as
+`framework-arduinoadafruitnrf52@src-<hash>`. Patching the stock
+`framework-arduinoadafruitnrf52` has no effect at all. And PlatformIO does not notice an
+edit inside a package, so `pio run -t clean` is required before the change is compiled in.
+
+Unlike route 1 this works with **old** bootloaders too, because `0x57` -> UF2 is stock
+bootloader behaviour (the same path a double tap uses). That makes it the better route for
+pushing a *bootloader* update to a healthy device, which the DFU zip path cannot carry at
+all (`dfu_nrf.cpp` hardcodes `DFU_UPDATE_MODE_APP`, and the web page requires
+`manifest.application`).
+
+## Bootloader size
+
+`promicro_nrf52840`, current branch:
+
+| region | used | size | free |
+|---|---|---|---|
+| FLASH (code) | 32 668 B | 38 KB (38 912 B) | **6 244 B, 16 %** |
+| RAM | 27 784 B | 224 KB | 12 % used |
+| BOOTLOADER_CONFIG | 88 B | 2 KB | |
+| BOOTLOADER_SETTINGS | 4 KB | 4 KB | fixed page |
+
+Everything added in this work - USB recovery, transport resume, HCI resync, DFU re-init,
+stall supervision and the reboot command - costs roughly **300 bytes** in total. The layout
+is fixed: code at `0xF4000`..`0xFD800`, then `BOOTLOADER_CONFIG` (2 K), `MBR_PARAMS_PAGE`
+(4 K at `0xFE000`), `BOOTLOADER_SETTINGS` (4 K at `0xFF000`), and `DFU_BL_IMAGE_MAX_SIZE`
+(40 K) caps what a bootloader self-update can carry. Growing past 38 KB means moving
+`BOOTLOADER_REGION_START`, which changes UICR, shrinks the application region and forces an
+SWD reflash of every existing device rather than a UF2 update.
