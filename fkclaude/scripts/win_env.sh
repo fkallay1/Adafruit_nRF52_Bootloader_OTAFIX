@@ -13,7 +13,9 @@
 #   NRFUTIL_PKG    - dir containing adafruit-nrfutil.py + site-packages
 #   NRFJPROG_DIR   - dir containing nrfjprog.exe
 
-REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE:-$0}")/../.." && pwd)
+# BL_REPO_ROOT lets the rig run against a checkout that does not contain it - which is
+# what testing a clean PR branch requires, since such a branch has no fkclaude/ at all.
+REPO_ROOT=${BL_REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE:-$0}")/../.." && pwd)}
 BLENV="$REPO_ROOT/.blenv"
 SHIMS="$BLENV/bin"
 PYLIB="$BLENV/pylib"

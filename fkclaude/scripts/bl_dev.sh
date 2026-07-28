@@ -20,9 +20,10 @@
 #   fkclaude/scripts/bl_dev.sh ports        # list nRF-looking COM ports
 set -e
 
-REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO_ROOT=${BL_REPO_ROOT:-$(cd "$SCRIPT_DIR/../.." && pwd)}
 cd "$REPO_ROOT"
-. "$REPO_ROOT/fkclaude/scripts/win_env.sh"
+. "$SCRIPT_DIR/win_env.sh"
 
 SETTINGS_ADDR=0x000FF000
 GPREGRET_ADDR=0x4000051C
@@ -45,7 +46,7 @@ case "$cmd" in
     echo "--- app vector table ($APP_ADDR) ---"
     nrfjprog -f nrf52 --memrd $APP_ADDR --n 8
     echo "--- decoded ---"
-    python3 fkclaude/scripts/decode_state.py
+    python3 "$SCRIPT_DIR/decode_state.py"
     ;;
   setmagic)
     val=${1:?usage: setmagic <hex byte>}
@@ -66,7 +67,7 @@ case "$cmd" in
   invalidate)
     # bank_0 (uint16 @ +0) = 0x00FF (BANK_INVALID_APP), keep bank_1 nibble/size as-is.
     # Page must be erased before write (flash), so rewrite word0 only via full page ops.
-    python3 fkclaude/scripts/invalidate_app.py
+    python3 "$SCRIPT_DIR/invalidate_app.py"
     ;;
   recover)
     nrfjprog -f nrf52 --recover

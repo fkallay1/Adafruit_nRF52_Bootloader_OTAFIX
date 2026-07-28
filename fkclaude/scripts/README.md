@@ -34,6 +34,7 @@ and Python with `pyserial` + `bleak`.
 | `peek.sh` | Reads RAM words over SWD via J-Link Commander, **without** disturbing a live USB DFU session. |
 | `poke.sh` | Writes RAM words over SWD the same way - used for single-variable controlled experiments. |
 | `test_retry.sh` | Measures how often a retry after an interrupted flash succeeds, over several cycles, counting harness failures separately. |
+| `pr_hw_matrix.sh` | Flashes one PR branch, or a merge of several, and runs exactly the tests that PR claims. Backs the device up first and restores it between cases, so per-case verdicts are comparable. |
 | `observe.ps1` | PowerShell. One-shot observation: USB CDC ports, UF2 volume, and optionally the BLE advert. |
 | `free_port.ps1` | PowerShell. Kills leftover DFU clients still holding the COM port. |
 
@@ -135,6 +136,32 @@ fkclaude/scripts/test_retry.sh 5        # cycles [port] [pkg]
 
 Each cycle interrupts a flash and retries without a reset, reporting a tally. It counts
 port-unavailable cycles separately so a harness failure is never scored as a device failure.
+
+### Verify the upstream PR branches on hardware
+
+```sh
+BACKUP=~/.pr_hw_backup fkclaude/scripts/pr_hw_matrix.sh --backup ~/.pr_hw_backup   # once, first
+fkclaude/scripts/pr_hw_matrix.sh pr1 pr2 pr3 pr4                # each PR on its own
+fkclaude/scripts/pr_hw_matrix.sh pr1+pr2 pr2+pr3 pr1+pr3 all    # the combinations that interact
+fkclaude/scripts/pr_hw_matrix.sh --restore                      # put the device back and stop
+```
+
+Each PR must work if a maintainer takes only that one, so every branch is flashed alone and asked
+for exactly what it claims - and the pairs that touch the same file, or whose behaviours meet, are
+run too. Every case starts from the same restored state: application, settings page and app-data
+region, from a full-flash backup.
+
+`--backup` also builds a DFU package from the installed application, so a test flash writes back
+byte-for-byte what was already there. It reads the SoftDevice fwid off the device for `--sd-req`;
+see the third trap below for why guessing that is expensive.
+
+Because a clean PR branch has no `fkclaude/` directory, `git checkout` deletes the rig from under a
+running harness. Run it from a copy outside the repo and point it back:
+
+```sh
+cp -r fkclaude/scripts /tmp/rig
+RIG=/tmp/rig BL_REPO_ROOT=$PWD bash /tmp/rig/pr_hw_matrix.sh pr1
+```
 
 ## Two traps that will waste your afternoon
 

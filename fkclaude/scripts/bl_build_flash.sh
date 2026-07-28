@@ -10,10 +10,11 @@
 #
 set -e
 
-REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO_ROOT=${BL_REPO_ROOT:-$(cd "$SCRIPT_DIR/../.." && pwd)}
 cd "$REPO_ROOT"
 # shellcheck source=win_env.sh
-. "$REPO_ROOT/fkclaude/scripts/win_env.sh"
+. "$SCRIPT_DIR/win_env.sh"
 
 BOARD=${BOARD:-promicro_nrf52840}
 DO_FLASH=0
