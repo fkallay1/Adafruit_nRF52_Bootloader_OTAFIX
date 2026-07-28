@@ -30,7 +30,10 @@ NRF_DFU_PY = os.environ.get(
     "NRF_DFU_PY", r"D:\FkDev\FkProj\VSC\esp32-s3_USBIP\tools\nrf_dfu.py")
 
 MODES = {"uf2": 0x57, "serial": 0x4E, "ota": 0xA8, "app": 0x00}
-DFU_REBOOT_PACKET = 6
+
+# Local packet types live at 0xF0+; Nordic's legacy DFU only defines 0x00..0x05, so a high
+# value is unmistakably a local extension and cannot collide if upstream ever extends.
+DFU_REBOOT_PACKET = 0xF6
 
 
 def load_framing(path):

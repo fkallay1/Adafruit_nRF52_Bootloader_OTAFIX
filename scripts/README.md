@@ -691,3 +691,20 @@ is fixed: code at `0xF4000`..`0xFD800`, then `BOOTLOADER_CONFIG` (2 K), `MBR_PAR
 (40 K) caps what a bootloader self-update can carry. Growing past 38 KB means moving
 `BOOTLOADER_REGION_START`, which changes UICR, shrinks the application region and forces an
 SWD reflash of every existing device rather than a UF2 update.
+
+### A fourth stale-artifact trap: the Makefile does not track headers
+
+Changing `DFU_REBOOT_PACKET` from `0x06` to `0xF6` in `dfu_types.h` appeared to break the
+command - the device stopped entering UF2 mode. It had not broken: `dfu_transport_serial.o`
+was two hours older than the header, because this Makefile has no header dependencies. The
+old `0x06` binary was still running.
+
+Confirm what is actually in the image rather than trusting the build:
+
+```sh
+arm-none-eabi-objdump -d _build/build-<board>/<name>.out | grep -E "cmp.*0xf6"
+```
+
+**Always `make clean` after editing a header.** That is the fourth instance of the same class
+of failure in this work, after the stale `_build` hex, the orphaned COM port and the stale
+object from a `CFLAGS` change.
