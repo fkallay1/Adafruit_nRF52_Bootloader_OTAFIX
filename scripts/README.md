@@ -578,3 +578,46 @@ from the size **declared in the START packet**, so a padded `.bin` is enough:
 padded = app + b"ÿ" * (0xC0000 - len(app))     # keep under 0xC4000 for nRF52840
 # write at offset 0x26000, then: adafruit-nrfutil dfu genpkg --dev-type 0x0052 --application padded.hex out.zip
 ```
+
+## Bridge reliability run (BL -15-g79655e5) and what selects CDC vs CDC+MSC
+
+Six abort-then-recover cycles over the ESP bridge on a XIAO nRF52840 Sense, aborting at
+151 kB .. 303 kB, verdict taken from `/devices` reporting the application's PID:
+
+```
+recovered on 1st attempt : 6 / 6
+needed a 2nd attempt     : 0 / 6
+still broken after 2     : 0 / 6
+```
+
+Each cycle followed the same shape: abort -> bootloader (`2886:0045`, `CDC`) -> stall
+self-reset ~15 s later, re-appearing with a new busid and `CDC,MSC` -> flash `done` ->
+application back (`2886:8044`). No human action anywhere.
+
+(For contrast, the earlier 12/13 figure was measured *before* the stall timeout existed, so
+a failed retry then had no automatic backstop. It now costs ~15 s and one more attempt.)
+
+### Interface set: `usb_init(serial_only_dfu)`
+
+`main.c` passes `serial_only_dfu = (gpregret == DFU_MAGIC_SERIAL_ONLY_RESET)` (0x4E) as
+`cdc_only`, so:
+
+| how DFU was entered | GPREGRET | interfaces |
+|---|---|---|
+| 1200-baud touch (app-driven; the ESP's `enter_dfu`) | 0x4E | CDC |
+| recovery: invalid app, no magic | none | CDC + MSC |
+| self-reset after a dead transfer | 0x57 (UF2) | CDC + MSC |
+| double reset | none | CDC + MSC |
+
+The touch is handled by the *application*, and the Adafruit core maps it to 0x4E - which is
+why a touched device is CDC-only. The transport hint written at `DFU_BANK_0_ERASED`
+deliberately uses the **UF2** magic rather than serial-only, so a recovery boot exposes MSC
+as well.
+
+**Consequence worth knowing:** a recovered device offers UF2 mass storage, and UF2 *can*
+carry a bootloader update - which the DFU zip path cannot (`dfu_nrf.cpp` hardcodes
+`DFU_UPDATE_MODE_APP`, and the web page requires `manifest.application`). So a future ESP
+feature could offer ".uf2 upload" whenever a device is in UF2 mode, covering bootloader
+updates over the bridge. It needs the ESP to issue SCSI WRITE10 - `ghostfat` parses UF2
+blocks straight out of the writes, so no FAT driver is required - and it only applies when
+the device is already in UF2 mode, because the ESP cannot force 0x57 through a 1200-touch.
