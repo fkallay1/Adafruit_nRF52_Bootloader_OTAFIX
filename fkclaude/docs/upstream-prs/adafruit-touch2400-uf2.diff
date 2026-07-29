@@ -1,0 +1,65 @@
+diff --git a/src/arduino/Adafruit_TinyUSB_API.cpp b/src/arduino/Adafruit_TinyUSB_API.cpp
+index 2f27632..f8c7d72 100644
+--- a/src/arduino/Adafruit_TinyUSB_API.cpp
++++ b/src/arduino/Adafruit_TinyUSB_API.cpp
+@@ -33,6 +33,12 @@ extern "C" {
+ 
+ uint32_t tusb_time_millis_api(void) { return millis(); }
+ 
++// Ports whose bootloader has no separate mass storage mode fall back to the plain DFU
++// entry, so touch 2400 degrades to exactly what touch 1200 already does there.
++__attribute__((weak)) void TinyUSB_Port_EnterMassStorageDFU(void) {
++  TinyUSB_Port_EnterDFU();
++}
++
+ //--------------------------------------------------------------------+
+ // Device
+ //--------------------------------------------------------------------+
+diff --git a/src/arduino/Adafruit_TinyUSB_API.h b/src/arduino/Adafruit_TinyUSB_API.h
+index 77826a6..f3bf6b4 100644
+--- a/src/arduino/Adafruit_TinyUSB_API.h
++++ b/src/arduino/Adafruit_TinyUSB_API.h
+@@ -82,6 +82,13 @@ void TinyUSB_Device_FlushCDC(void) __attribute__((weak));
+ // usually when host disconnects cdc at baud 1200 (touch 1200)
+ void TinyUSB_Port_EnterDFU(void);
+ 
++// To enter/reboot to the bootloader's mass storage (UF2) mode, for ports whose
++// bootloader has one distinct from the plain DFU entry above.
++// Invoked when host disconnects cdc at baud 2400 (touch 2400).
++// Optional: a weak default forwards to TinyUSB_Port_EnterDFU(), so a port without a
++// separate mass storage mode behaves exactly as it does today and need not implement it.
++void TinyUSB_Port_EnterMassStorageDFU(void);
++
+ // Init device hardware.
+ // Called by TinyUSB_Device_Init()
+ void TinyUSB_Port_InitDevice(uint8_t rhport);
+diff --git a/src/arduino/Adafruit_USBD_CDC.cpp b/src/arduino/Adafruit_USBD_CDC.cpp
+index 11c5673..0fb8cc2 100644
+--- a/src/arduino/Adafruit_USBD_CDC.cpp
++++ b/src/arduino/Adafruit_USBD_CDC.cpp
+@@ -280,6 +280,8 @@ void tud_cdc_line_state_cb(uint8_t instance, bool dtr, bool rts) {
+ 
+       if (coding.bit_rate == 1200) {
+         TinyUSB_Port_EnterDFU();
++      } else if (coding.bit_rate == 2400) {
++        TinyUSB_Port_EnterMassStorageDFU();
+       }
+     }
+   }
+diff --git a/src/arduino/ports/nrf/Adafruit_TinyUSB_nrf.cpp b/src/arduino/ports/nrf/Adafruit_TinyUSB_nrf.cpp
+index a5558b8..83a779f 100644
+--- a/src/arduino/ports/nrf/Adafruit_TinyUSB_nrf.cpp
++++ b/src/arduino/ports/nrf/Adafruit_TinyUSB_nrf.cpp
+@@ -97,6 +97,12 @@ void TinyUSB_Port_EnterDFU(void) {
+   enterSerialDfu();
+ }
+ 
++void TinyUSB_Port_EnterMassStorageDFU(void) {
++  // Reset to the bootloader with mass storage exposed, so a host can drop in a .uf2.
++  // Both modes keep CDC, so serial DFU still works either way - this only adds the drive.
++  enterUf2Dfu();
++}
++
+ uint8_t TinyUSB_Port_GetSerialNumber(uint8_t serial_id[16]) {
+   uint32_t *serial_32 = (uint32_t *)serial_id;
+ 
