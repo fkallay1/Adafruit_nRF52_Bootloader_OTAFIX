@@ -116,6 +116,39 @@ installed as `framework-arduinoadafruitnrf52@src-<hash>`; patching the stock pac
 effect, and PlatformIO needs `-t clean` to notice a package edit. Patch kept at
 `.blenv/patches/touch1200-enter-uf2.patch` (untracked - it belongs upstream in the fork).
 
+### Why that patch is kept, and when we would need it
+
+It is the **hedge against none of the bootloader changes being accepted**, and it exists for the ESP
+bridge specifically. The bridge drives a board nobody is standing next to, so reaching UF2 mode has
+to be possible purely in software.
+
+Two routes, and the important thing is that they sit on opposite sides of the boundary and go to
+**different upstreams**:
+
+| route | change lives in | goes to | needs a bootloader update |
+|---|---|---|---|
+| `DFU_REBOOT_PACKET` (PR #50) | the **bootloader** - a host asks for the mode it wants | `oltaco/…Bootloader` | yes |
+| `enterUf2Dfu()` in `TinyUSB_Port_EnterDFU()` | the **application** side, Arduino core | `meshcore-dev/Adafruit_nRF52_Arduino` | **no** |
+
+That independence is the point. If all four bootloader PRs are turned down, the core patch is still a
+live path: it needs a different maintainer's agreement, and once it ships in the library the ESP can
+reach a device over **serial or UF2** on the bootloaders **already in the field** - no bootloader
+update at all. Which matters, because updating a bootloader remotely is the riskiest thing in this
+whole picture: on a board without SWD it costs the application (the SD+BL package stages through the
+application region) and it can strand the device if it goes wrong.
+
+PR #50 is still the better engineering answer where it is available - it is explicit, a host asking
+for a mode rather than a side effect, and it leaves the 1200-baud touch meaning what it always meant.
+The patch changes the behaviour of *every* touch for *every* application built on that core. So: #50
+preferred, patch as the route that survives rejection.
+
+One dependency stays open either way: uploading a `.uf2` over the bridge needs the ESP to issue SCSI
+`WRITE10`, which is not implemented. Getting *into* UF2 mode and being able to *write* to it are two
+separate problems - the patch only solves the first.
+
+Currently **not applied** anywhere, confirmed by measurement: a 1200-baud touch on the XIAO brings up
+CDC with no mass storage, i.e. the unpatched `enterSerialDfu()`.
+
 ## Verification
 
 All on a ProMicro nRF52840 + J-Link, verdicts read from the device (`bank_0` over SWD), never
