@@ -1,8 +1,24 @@
-# How to review the four upstream PRs before they are sent
+# The upstream submissions - what is out there, and how to follow up
 
-Everything for the review is in **`fkclaude/docs/upstream-prs/`** - one `.diff` (the code) and
-one `.msg.md` (the commit message, which is also the PR description) per PR. Nothing has been
-pushed yet; the branches exist only locally.
+**Submitted 2026-07-28.** The four bootloader PRs are open against `oltaco`, and two further
+changes are prepared but deliberately not sent. Current state:
+
+| what | where | status |
+|---|---|---|
+| recover serial/USB DFU after a failed flash | [oltaco #47](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/pull/47) | open, `mergeable=clean` |
+| reboot when a started transfer goes silent | [oltaco #48](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/pull/48) | open, `mergeable=clean` |
+| accept a new session after an interrupted transfer | [oltaco #49](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/pull/49) | open, `mergeable=clean` |
+| serial reboot command (`DFU_REBOOT_PACKET`) | [oltaco #50](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/pull/50) | open, `mergeable=clean` |
+| CI onto Node 24 actions | branch `feature/ci-node24-actions` | **prepared, not sent** |
+| touch 2400 for UF2 mode | `adafruit/Adafruit_TinyUSB_Arduino`, branch in the scratchpad | **prepared, not sent** |
+| serial CLI lockup (a separate project) | [meshcore-dev #2978](https://github.com/meshcore-dev/MeshCore/pull/2978) | open since 2026-07-18, nudged |
+
+Each PR cross-references the other three in order of importance, and #47/#48 are linked to
+upstream issues #40 and #41 with `Related to` - deliberately not `Fixes`, since neither issue is
+fully answered. Comments explaining what is and is not covered are posted under both issues.
+
+Everything for reading them is in **`fkclaude/docs/upstream-prs/`** - one `.diff` (the code) and
+one `.msg.md` (the commit message, which is also the PR description) per change.
 
 Related: `fkclaude/fcl_readme_dfu_recovery.md` (what the changes do), `fkclaude/scripts/README.md`
 (the test rig), `fkclaude/docs/2026-07-28-dfu-recovery-investigation.md` (how it was diagnosed,
@@ -143,30 +159,50 @@ transiently (the PR 2 stall timeout is the backstop), and the nRF52832 path is c
 this fork - no board here selects a non-nRF52840 MCU - so PR 2's effect on it is argued
 arithmetically, not measured.
 
-## Step 5 - when you approve, this is what gets run
+## Step 5 - how these were submitted, and how to follow up
 
-Nothing below has been run yet.
+`gh` is **not installed system-wide**; a portable copy lives at `D:\FkDev\GHcli\bin\gh.exe`
+(v2.96.0, plain zip, no installer). It authenticates from the Git Credential Manager token:
 
 ```sh
-for b in dfu-recover-on-usb dfu-stall-timeout dfu-retry-after-abort dfu-serial-reboot-command; do
-  git push -u origin feature/$b
-done
-
-gh pr create --repo oltaco/Adafruit_nRF52_Bootloader_OTAFIX --base dev \
+GH=/d/FkDev/GHcli/bin/gh.exe
+export GH_TOKEN=$(printf "protocol=https\nhost=github.com\n\n" | git credential fill | sed -n 's/^password=//p')
+"$GH" pr create -R oltaco/Adafruit_nRF52_Bootloader_OTAFIX --base dev \
   --head fkallay1:feature/dfu-recover-on-usb \
-  --title "dfu: recover serial/USB DFU automatically after a failed flash" \
-  --body-file fkclaude/docs/upstream-prs/dfu-recover-on-usb.msg.md
+  --title "$(git log -1 --format=%s feature/dfu-recover-on-usb)" \
+  --body-file fkclaude/docs/upstream-prs/dfu-recover-on-usb.body
 ```
 
-...and the same for the other three. Two notes on the `gh` calls:
+Two things that cost time and are worth keeping:
 
-- `--body-file` would include the subject line as the first line of the body. Strip it, or pass
-  `--title` and a body file without the first two lines.
-- Open PR 1 first and reference it from the others, so the maintainer sees the intended reading
-  order.
+- The body must not repeat the title. Split the commit message: `--format=%s` for the title,
+  `--format=%b` for the body.
+- **`gh pr edit` fails on this token** - it goes through GraphQL, which demands the `read:org`
+  scope even to change a body. The REST path works with the plain `repo` scope:
+  `gh api repos/OWNER/REPO/pulls/N --method PATCH --input payload.json`.
 
-## If you want a change
+To push a change to an open PR, commit on the branch and push normally - the PR follows the
+branch. The branches are regenerated from pristine `upstream/dev` by a script rather than
+edited in place, so a wording or code change means rebuilding that one branch; the other three
+keep their SHAs.
 
-Say which PR and what should differ. The branches are regenerated from pristine `upstream/dev`
-by a script rather than edited in place, so a wording or code change means rebuilding that one
-branch - the other three keep their SHAs.
+## A mistake worth not repeating
+
+**Never write `#NN` in a commit message on a branch pushed to this fork.** The fork is in
+`oltaco`'s fork network, so GitHub turns every `#NN` in a pushed commit into a `referenced`
+event on that upstream PR, with the commit subject on display. Two internal `fkclaude:` commits
+mentioning `#47` and `#50` therefore leaked working notes into the timelines of PR #47 and #50.
+
+It cannot be undone. Rewriting the messages and force-pushing stops *new* references, but the
+events already recorded stay - GitHub keeps them after the commit becomes unreachable, the
+orphaned commit is still fetchable by SHA so the link still opens it, and the REST API has no
+endpoint to delete a timeline event. Only GitHub Support can purge that.
+
+Write `PR 50`, not `#50`. Check before pushing:
+
+```sh
+git log --format=%B origin/master..HEAD | grep -oE '#[0-9]+'
+```
+
+File *content* is safe - a `#NN` inside a committed document creates nothing. Only commit
+messages, PR/issue bodies and comments autolink.

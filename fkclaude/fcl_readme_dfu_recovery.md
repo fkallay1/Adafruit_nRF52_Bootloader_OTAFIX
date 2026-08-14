@@ -2,8 +2,10 @@
 
 What our bootloader changes do, how the device behaves after them, and how to flash them.
 
-- Reviewing/submitting the upstream PRs: `fkclaude/fcl_HowTo_review_upstream_prs.md`
+- State of the upstream submissions, and how to follow up: `fkclaude/fcl_HowTo_review_upstream_prs.md`
+- Releases and CI, and the traps in both: `fkclaude/fcl_HowTo_release_and_ci.md`
 - Script reference for the test rig: `fkclaude/scripts/README.md`
+- Testing on a board with no debugger: `fkclaude/docs/2026-07-28-xiao-no-debugger-testing.md`
 - How it was diagnosed, including the dead ends: `fkclaude/docs/2026-07-28-dfu-recovery-investigation.md`
 - Original design brief: `esp32-s3_USBIP/fkclaude/docs/2026-07-27-bootloader-dfu-recovery-design.md`
 
